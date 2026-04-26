@@ -42,17 +42,17 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--original",
-        default="louisville_roads_expanded.png",
+        default="output/roads_expanded.png",
         help="Path to the original road map.",
     )
     parser.add_argument(
         "--pruned",
-        default="louisville_roads_no_dead_ends.png",
+        default="output/roads_no_dead_ends.png",
         help="Path to the pruned road map.",
     )
     parser.add_argument(
         "--output",
-        default="louisville_roads_removed_visualization.png",
+        default="output/roads_removed_visualization.png",
         help="Output PNG path.",
     )
     parser.add_argument(

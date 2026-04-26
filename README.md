@@ -1,0 +1,117 @@
+# Cycling Route Navigation
+
+Tools for generating and analyzing cycling route maps from OpenStreetMap data.
+
+## Setup
+
+Install dependencies:
+
+```bash
+pip install -r requirements.txt
+```
+
+## Scripts
+
+### generate_map.py
+
+Generates a black-on-white road map using [OSMnx](https://osmnx.readthedocs.io/).
+
+**Basic Usage:**
+
+```bash
+python generate_map.py --place "Your Location"
+```
+
+**Examples:**
+
+Generate a map of Louisville, Kentucky:
+```bash
+python generate_map.py --place "Louisville, Kentucky, USA"
+```
+
+Generate a map of a specific region:
+```bash
+python generate_map.py --place "San Francisco, California, USA"
+```
+
+Generate a map with custom output path:
+```bash
+python generate_map.py --place "Brooklyn, New York, USA" --output output/brooklyn_map.png
+```
+
+**Finding Location Information:**
+
+1. **City, State, Country**: Use standard geographic names
+   - Example: `"Seattle, Washington, USA"`
+   - Example: `"Paris, France"`
+
+2. **County/Region Names**: For larger areas
+   - Example: `"Jefferson County, Kentucky, USA"`
+   - Example: `"Los Angeles County, California, USA"`
+
+3. **Neighborhoods**: Include city and country
+   - Example: `"Greenwich Village, New York, USA"`
+
+4. **Custom Boundaries**: Use OSM relation IDs (advanced)
+   - OSM relation IDs can be found at [OpenStreetMap](https://www.openstreetmap.org/)
+
+**Available Options:**
+
+- `--place`: Location name to download from OpenStreetMap (default: "Jefferson County, Kentucky, USA")
+- `--output`: Output image path, supports .png or .svg (default: "output/roads.png")
+- `--network-type`: Road network type to render (default: "bike")
+  - Options: `all`, `all_public`, `bike`, `drive`, `drive_service`, `walk`
+- `--figsize`: Figure size in inches for both width and height (default: 16.0)
+- `--dpi`: Raster DPI for PNG output (default: 600)
+- `--line-width`: Road line width in pixels (default: 0.4)
+- `--expand-miles`: Expand the area by this many miles in each direction (default: 0.0)
+- `--workers`: Number of worker threads for numeric operations (default: auto-detected)
+
+**Examples with Options:**
+
+```bash
+# Generate a hiking network map
+python generate_map.py --place "Boulder, Colorado, USA" --network-type walk
+
+# Generate a high-resolution map
+python generate_map.py --place "Portland, Oregon, USA" --dpi 1200
+
+# Generate a larger area map
+python generate_map.py --place "Denver, Colorado, USA" --expand-miles 10
+
+# Generate an SVG vector map
+python generate_map.py --place "Austin, Texas, USA" --output output/austin_map.svg
+```
+
+### prune_dead_end_roads.py
+
+Removes dead-end roads from a road map PNG image using skeletonization and graph algorithms.
+
+**Usage:**
+
+```bash
+python prune_dead_end_roads.py output/roads_expanded.png
+```
+
+### visualize_removed_roads.py
+
+Creates a visualization comparing original and pruned road maps, showing removed roads in red.
+
+**Usage:**
+
+```bash
+python visualize_removed_roads.py --original output/roads_expanded.png --pruned output/roads_no_dead_ends.png
+```
+
+## Output
+
+Generated maps and visualizations are saved in the `output/` folder:
+
+- `roads.png` - Original road map
+- `roads_expanded.png` - Expanded road map
+- `roads_no_dead_ends.png` - Pruned road map (dead ends removed)
+- `roads_removed_visualization.png` - Visualization of removed roads
+
+## Cache
+
+Downloaded OSM data is cached in the `cache/` folder to avoid re-downloading during development.

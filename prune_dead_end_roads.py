@@ -47,12 +47,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "input",
         nargs="?",
-        default="louisville_roads_expanded.png",
+        default="output/roads_expanded.png",
         help="Input PNG path.",
     )
     parser.add_argument(
         "--output",
-        default="louisville_roads_no_dead_ends.png",
+        default="output/roads_no_dead_ends.png",
         help="Output PNG path.",
     )
     parser.add_argument(

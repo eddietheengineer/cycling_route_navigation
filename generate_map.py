@@ -55,12 +55,12 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--output",
-        default="louisville_roads.png",
+        default="output/roads.png",
         help="Output image path. Use .png for raster output or .svg for vector output.",
     )
     parser.add_argument(
         "--network-type",
-        default="drive_service",
+        default="bike",
         choices=["all", "all_public", "bike", "drive", "drive_service", "walk"],
         help="OSMnx network type to render.",
     )
