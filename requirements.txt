@@ -1,0 +1,8 @@
+matplotlib>=3.8,<4
+numpy<2
+osmnx>=2,<3
+Pillow>=10,<12
+scikit-image>=0.25,<1
+skan>=0.13,<1
+numba>=0.60,<1
+coverage<8
