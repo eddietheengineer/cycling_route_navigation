@@ -88,6 +88,8 @@ python generate_map.py --place "Brooklyn, New York, USA" --output output/brookly
 - `--line-width`: Road line width in pixels (default: 0.4)
 - `--expand-miles`: Expand the area by this many miles in each direction (default: 0.0)
 - `--workers`: Number of worker threads for numeric operations (default: auto-detected)
+- `--graph-output`: Optional GraphML path saved alongside the image for later overlays
+- `--metadata-output`: Optional JSON metadata path saved alongside the image
 
 **Examples with Options:**
 
@@ -115,6 +117,19 @@ Removes dead-end roads from a road map PNG image using skeletonization and graph
 python prune_dead_end_roads.py output/louisville_roads.png
 ```
 
+The script also saves a reusable `.npz` artifact containing the pruned mask and skeleton so you can reuse the expensive pruning result later.
+
+### render_live_traffic.py
+
+Renders live traffic colors on top of the pruned road map using TomTom flow data.
+
+**Usage:**
+
+```bash
+export TOMTOM_TRAFFIC_API_KEY=...
+python render_live_traffic.py --artifact output/roads_no_dead_ends.npz --output output/roads_live_traffic.png
+```
+
 ### visualize_removed_roads.py
 
 Creates a visualization comparing original and pruned road maps, showing removed roads in red.
@@ -130,9 +145,13 @@ python visualize_removed_roads.py --original output/roads_expanded.png --pruned 
 Generated maps and visualizations are saved in the `output/` folder:
 
 - `roads.png` - Original road map
+- `roads.graphml` - Reusable original road graph
+- `roads.map.json` - Rendering metadata for the graph/map pair
 - `roads_expanded.png` - Expanded road map
 - `roads_no_dead_ends.png` - Pruned road map (dead ends removed)
+- `roads_no_dead_ends.npz` - Reusable pruning artifact
 - `roads_removed_visualization.png` - Visualization of removed roads
+- `roads_live_traffic.png` - Live traffic overlay
 
 ## Cache
 

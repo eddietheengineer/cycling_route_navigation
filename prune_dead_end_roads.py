@@ -85,6 +85,20 @@ def parse_args() -> argparse.Namespace:
             "skeletonization, distance transforms, and segmentation."
         ),
     )
+    parser.add_argument(
+        "--artifact-output",
+        help=(
+            "Optional compressed artifact path. Defaults to the output image path "
+            "with a .npz suffix."
+        ),
+    )
+    parser.add_argument(
+        "--map-metadata",
+        help=(
+            "Optional metadata JSON from generate_map.py. Defaults to the input image "
+            "path with a .map.json suffix."
+        ),
+    )
     return parser.parse_args()
 
 
@@ -414,6 +428,16 @@ def main() -> None:
     args = parse_args()
     input_path = Path(args.input).expanduser().resolve()
     output_path = Path(args.output).expanduser().resolve()
+    artifact_output = (
+        Path(args.artifact_output).expanduser().resolve()
+        if args.artifact_output
+        else output_path.with_suffix(".npz")
+    )
+    map_metadata_path = (
+        Path(args.map_metadata).expanduser().resolve()
+        if args.map_metadata
+        else input_path.with_name(f"{input_path.stem}.map.json")
+    )
 
     roads = load_road_mask(input_path, args.threshold)
     result, iterations_run, remaining_leaf_nodes = prune_roads(
@@ -421,20 +445,34 @@ def main() -> None:
         centerline_only=args.centerline_only,
         max_iterations=args.max_iterations,
     )
+    final_skeleton = morphology.skeletonize(result)
 
     # Rescale if reference image is provided
     if args.reference:
         reference_path = Path(args.reference).expanduser().resolve()
         target_size = get_reference_resolution(reference_path)
         result = rescale_mask_to_resolution(result, target_size)
+        final_skeleton = morphology.skeletonize(result)
         print(f"Rescaled output to match reference resolution: {target_size}")
 
     save_mask(result, output_path)
+    np.savez_compressed(
+        artifact_output,
+        mask=result,
+        skeleton=final_skeleton,
+        input_image=str(input_path),
+        output_image=str(output_path),
+        map_metadata=str(map_metadata_path),
+        threshold=args.threshold,
+        centerline_only=args.centerline_only,
+        max_iterations=args.max_iterations,
+    )
     print(
         "Saved pruned map to "
         f"{output_path} after {iterations_run} iteration(s); "
         f"remaining leaf nodes: {remaining_leaf_nodes}"
     )
+    print(f"Saved pruning artifact to {artifact_output}")
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 import sys
@@ -33,8 +34,9 @@ import matplotlib
 
 matplotlib.use("Agg")
 
-import matplotlib.pyplot as plt
 import osmnx as ox
+
+from graph_rendering import save_graph_to_path
 
 
 DEFAULT_PLACE = "Jefferson County, Kentucky, USA"
@@ -97,6 +99,20 @@ def parse_args() -> argparse.Namespace:
         default=0.0,
         help="Expand the area by this many miles in each direction from the place boundary.",
     )
+    parser.add_argument(
+        "--graph-output",
+        help=(
+            "Optional GraphML output path. Defaults to the image path with a .graphml "
+            "suffix so the traffic renderer can reuse the original road graph."
+        ),
+    )
+    parser.add_argument(
+        "--metadata-output",
+        help=(
+            "Optional JSON metadata path. Defaults to the image path with a .map.json "
+            "suffix."
+        ),
+    )
     return parser.parse_args()
 
 
@@ -104,6 +120,16 @@ def main() -> None:
     args = parse_args()
     output_path = Path(args.output).expanduser().resolve()
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    graph_output = (
+        Path(args.graph_output).expanduser().resolve()
+        if args.graph_output
+        else output_path.with_name(f"{output_path.stem}.graphml")
+    )
+    metadata_output = (
+        Path(args.metadata_output).expanduser().resolve()
+        if args.metadata_output
+        else output_path.with_name(f"{output_path.stem}.map.json")
+    )
 
     ox.settings.use_cache = True
     ox.settings.log_console = True
@@ -159,35 +185,32 @@ def main() -> None:
             retain_all=True,
             truncate_by_edge=False,
         )
-    
-    graph = ox.project_graph(graph)
 
-    fig, ax = ox.plot_graph(
+    ox.save_graphml(graph, graph_output)
+    save_graph_to_path(
         graph,
-        bgcolor="white",
-        node_size=0,
-        edge_color="black",
-        edge_linewidth=args.line_width,
-        edge_alpha=1.0,
-        show=False,
-        close=False,
-        figsize=(figsize, figsize),
+        edge_colors="black",
+        figsize=figsize,
+        dpi=args.dpi,
+        line_width=args.line_width,
+        output_path=output_path,
     )
 
-    ax.set_axis_off()
-    ax.set_facecolor("white")
-    fig.patch.set_facecolor("white")
-    fig.savefig(
-        output_path,
-        dpi=args.dpi,
-        bbox_inches="tight",
-        pad_inches=0,
-        facecolor="white",
-        edgecolor="white",
-    )
-    plt.close(fig)
+    metadata = {
+        "place": args.place,
+        "network_type": args.network_type,
+        "figsize": figsize,
+        "dpi": args.dpi,
+        "line_width": args.line_width,
+        "expand_miles": args.expand_miles,
+        "graph_output": str(graph_output),
+        "output": str(output_path),
+    }
+    metadata_output.write_text(json.dumps(metadata, indent=2, sort_keys=True))
 
     print(f"Saved map to {output_path}")
+    print(f"Saved graph to {graph_output}")
+    print(f"Saved metadata to {metadata_output}")
 
 
 if __name__ == "__main__":
