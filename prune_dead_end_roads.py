@@ -7,6 +7,7 @@ from collections import deque
 import os
 from pathlib import Path
 import sys
+import time
 
 
 THREAD_ENV_VARS = (
@@ -28,7 +29,7 @@ def configure_worker_count(argv: list[str]) -> int:
     return workers
 
 
-DEFAULT_WORKERS = configure_worker_count(sys.argv[1:])
+configure_worker_count(sys.argv[1:])
 
 import numpy as np
 from PIL import Image
@@ -42,69 +43,41 @@ Image.MAX_IMAGE_PIXELS = None
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Remove dead-end roads from a black-on-white road PNG."
+        description="Remove dead-end roads from a .npz road-mask artifact."
     )
     parser.add_argument(
         "input",
         nargs="?",
-        default="output/roads_expanded.png",
-        help="Input PNG path.",
-    )
-    parser.add_argument(
-        "--output",
-        default="output/roads_no_dead_ends.png",
-        help="Output PNG path.",
-    )
-    parser.add_argument(
-        "--reference",
-        help="Reference image to match output resolution to. If provided, output will be rescaled to match the reference's resolution.",
-    )
-    parser.add_argument(
-        "--threshold",
-        type=int,
-        default=128,
-        help="Pixels darker than this grayscale value are treated as roads.",
-    )
-    parser.add_argument(
-        "--centerline-only",
-        action="store_true",
-        help="Write the pruned skeleton instead of restoring the original road width.",
-    )
-    parser.add_argument(
-        "--max-iterations",
-        type=int,
-        default=64,
-        help="Maximum number of iterative dead-end pruning passes to run.",
-    )
-    parser.add_argument(
-        "--workers",
-        type=int,
-        default=DEFAULT_WORKERS,
-        help=(
-            "Best-effort worker count for the numeric libraries used during "
-            "skeletonization, distance transforms, and segmentation."
-        ),
-    )
-    parser.add_argument(
-        "--artifact-output",
-        help=(
-            "Optional compressed artifact path. Defaults to the output image path "
-            "with a .npz suffix."
-        ),
-    )
-    parser.add_argument(
-        "--map-metadata",
-        help=(
-            "Optional metadata JSON from generate_map.py. Defaults to the input image "
-            "path with a .map.json suffix."
-        ),
+        default="output/roads.mask.npz",
+        help="Input .npz mask artifact path (must contain a 'mask' array).",
     )
     return parser.parse_args()
 
 
-def load_road_mask(image_path: Path, threshold: int) -> np.ndarray:
-    grayscale = Image.open(image_path).convert("L")
-    return np.asarray(grayscale) < threshold
+def derive_output_paths(input_path: Path) -> tuple[Path, Path]:
+    stem = input_path.stem[:-5] if input_path.stem.endswith(".mask") else input_path.stem
+    output_png = input_path.with_name(f"{stem}_no_dead_ends.png")
+    output_npz = input_path.with_name(f"{stem}_no_dead_ends.npz")
+    return output_png, output_npz
+
+
+def load_road_mask(artifact_path: Path) -> tuple[np.ndarray, Path | None]:
+    if artifact_path.suffix.lower() != ".npz":
+        raise ValueError(
+            f"Input '{artifact_path}' must be a .npz mask artifact produced by generate_map.py."
+        )
+    with np.load(artifact_path, allow_pickle=False) as artifact:
+        if "mask" not in artifact:
+            raise ValueError(
+                f"Mask artifact '{artifact_path}' is missing required 'mask' data."
+            )
+        map_metadata_path: Path | None = None
+        if "map_metadata" in artifact:
+            raw = artifact["map_metadata"]
+            value = str(raw.item() if getattr(raw, "shape", ()) == () else raw[0]).strip()
+            if value:
+                map_metadata_path = Path(value).expanduser().resolve()
+        return np.asarray(artifact["mask"], dtype=bool), map_metadata_path
 
 
 def compute_two_core_skeleton(skeleton: np.ndarray) -> tuple[np.ndarray, int]:
@@ -270,152 +243,60 @@ def restore_width(
     return labels == 1
 
 
-def get_affected_region(
-    old_mask: np.ndarray, new_mask: np.ndarray, padding: int = 50
-) -> tuple[slice, slice]:
-    """Get a bounding box around regions that changed, with padding."""
-    changed = old_mask != new_mask
-    if not changed.any():
-        return slice(0, 0), slice(0, 0)
-
-    rows, cols = np.where(changed)
-    min_row = max(0, rows.min() - padding)
-    max_row = min(old_mask.shape[0], rows.max() + padding + 1)
-    min_col = max(0, cols.min() - padding)
-    max_col = min(old_mask.shape[1], cols.max() + padding + 1)
-
-    return slice(min_row, max_row), slice(min_col, max_col)
-
-
-def prune_roads(
-    roads: np.ndarray, *, centerline_only: bool, max_iterations: int
-) -> tuple[np.ndarray, int, int]:
+def prune_roads(roads: np.ndarray) -> tuple[np.ndarray, int, int]:
     current = roads.copy()
-    focus_threshold = 20  # Switch to focused mode if fewer nodes removed per iteration
-    removal_history = deque(maxlen=3)  # Track last 3 iterations' removal counts
 
-    for iteration in range(1, max_iterations + 1):
-        skeleton = morphology.skeletonize(current)
+    total_start = time.perf_counter()
+    print("Prune progress: 1/4 skeletonizing road mask...", flush=True)
+    phase_start = time.perf_counter()
+    skeleton = morphology.skeletonize(current)
+    print(
+        f"Prune progress: 1/4 complete in {time.perf_counter() - phase_start:.2f}s",
+        flush=True,
+    )
 
-        # Pass 1 – remove simple dead-end nodes (degree < 2).
-        kept_skeleton, leaf_nodes = compute_two_core_skeleton(skeleton)
+    # Pass 1 – remove simple dead-end nodes (degree < 2).
+    print("Prune progress: 2/4 removing dead-end nodes...", flush=True)
+    phase_start = time.perf_counter()
+    kept_skeleton, leaf_nodes = compute_two_core_skeleton(skeleton)
+    print(
+        f"Prune progress: 2/4 complete in {time.perf_counter() - phase_start:.2f}s",
+        flush=True,
+    )
 
-        # Pass 2 – remove pocket neighbourhoods that only connect to the rest
-        # of the network via a single bridge road (cycle-shaped dead ends that
-        # pass 1 cannot detect).
-        kept_skeleton, neighborhood_nodes = remove_bridge_neighborhoods(
-            kept_skeleton
-        )
+    # Pass 2 – remove pocket neighbourhoods that only connect to the rest
+    # of the network via a single bridge road (cycle-shaped dead ends that
+    # pass 1 cannot detect).
+    print("Prune progress: 3/4 removing pocket neighbourhoods...", flush=True)
+    phase_start = time.perf_counter()
+    kept_skeleton, neighborhood_nodes = remove_bridge_neighborhoods(kept_skeleton)
+    print(
+        f"Prune progress: 3/4 complete in {time.perf_counter() - phase_start:.2f}s",
+        flush=True,
+    )
 
-        total_removed = leaf_nodes + neighborhood_nodes
-        removal_history.append(total_removed)
+    total_removed = leaf_nodes + neighborhood_nodes
+    iteration_duration = time.perf_counter() - total_start
+    if total_removed == 0:
+        print(f"Iteration 1: removed 0 nodes in {iteration_duration:.2f}s")
+        return current, 0, 0
 
-        if total_removed == 0:
-            return current, iteration - 1, 0
-
-        next_roads = (
-            kept_skeleton
-            if centerline_only
-            else restore_width(current, skeleton, kept_skeleton)
-        )
-        print(
-            f"Iteration {iteration}: removed {leaf_nodes} dead-end nodes, "
-            f"{neighborhood_nodes} pocket-neighbourhood nodes"
-        )
-
-        if np.array_equal(next_roads, current):
-            break
-
-        # Switch to focused mode if removal rate drops below threshold
-        if (
-            len(removal_history) == 3
-            and all(r < focus_threshold for r in removal_history)
-        ):
-            print(
-                f"Switching to focused pruning mode (removal rate: "
-                f"{sum(removal_history) / 3:.1f} nodes/iteration)"
-            )
-            current = next_roads
-            current = _prune_roads_focused(
-                current,
-                centerline_only=centerline_only,
-                max_iterations=max_iterations - iteration,
-            )
-            break
-
-        current = next_roads
+    print("Prune progress: 4/4 restoring road width...", flush=True)
+    phase_start = time.perf_counter()
+    current = restore_width(current, skeleton, kept_skeleton)
+    print(
+        f"Prune progress: 4/4 complete in {time.perf_counter() - phase_start:.2f}s",
+        flush=True,
+    )
+    print(
+        f"Iteration 1: removed {leaf_nodes} dead-end nodes, "
+        f"{neighborhood_nodes} pocket-neighbourhood nodes "
+        f"in {iteration_duration:.2f}s"
+    )
 
     final_skeleton = morphology.skeletonize(current)
     _, remaining_leaf_nodes = compute_two_core_skeleton(final_skeleton)
-    return current, max_iterations, remaining_leaf_nodes
-
-
-def _prune_roads_focused(
-    roads: np.ndarray, *, centerline_only: bool, max_iterations: int
-) -> np.ndarray:
-    """Focused pruning mode: only process regions with detected changes."""
-    current = roads.copy()
-    stable_iterations = 0
-    stable_threshold = 10  # Stop if 10 consecutive iterations remove <=2 nodes
-
-    for iteration in range(1, max_iterations + 1):
-        skeleton = morphology.skeletonize(current)
-
-        kept_skeleton, leaf_nodes = compute_two_core_skeleton(skeleton)
-        kept_skeleton, neighborhood_nodes = remove_bridge_neighborhoods(
-            kept_skeleton
-        )
-
-        total_removed = leaf_nodes + neighborhood_nodes
-
-        if total_removed == 0:
-            print(f"Focused iteration {iteration}: Complete (no nodes removed)")
-            break
-
-        if total_removed <= 2:
-            stable_iterations += 1
-            if stable_iterations >= stable_threshold:
-                print(
-                    f"Focused iteration {iteration}: Reached stability "
-                    f"(10+ iterations with <=2 removals)"
-                )
-                break
-        else:
-            stable_iterations = 0
-
-        next_roads = (
-            kept_skeleton
-            if centerline_only
-            else restore_width(current, skeleton, kept_skeleton)
-        )
-        print(
-            f"Focused iteration {iteration}: removed {leaf_nodes} dead-end nodes, "
-            f"{neighborhood_nodes} pocket-neighbourhood nodes"
-        )
-
-        if np.array_equal(next_roads, current):
-            break
-
-        current = next_roads
-
-    return current
-
-
-def get_reference_resolution(reference_path: Path) -> tuple[int, int]:
-    """Get the resolution of the reference image."""
-    img = Image.open(reference_path)
-    return img.size
-
-
-def rescale_mask_to_resolution(
-    mask: np.ndarray, target_size: tuple[int, int]
-) -> np.ndarray:
-    """Rescale a boolean mask to match target resolution using PIL."""
-    image = np.where(mask, 0, 255).astype(np.uint8)
-    pil_image = Image.fromarray(image)
-    resized = pil_image.resize(target_size, Image.Resampling.LANCZOS)
-    rescaled_array = np.asarray(resized)
-    return rescaled_array < 128
+    return current, 1, remaining_leaf_nodes
 
 
 def save_mask(mask: np.ndarray, output_path: Path) -> None:
@@ -427,33 +308,12 @@ def save_mask(mask: np.ndarray, output_path: Path) -> None:
 def main() -> None:
     args = parse_args()
     input_path = Path(args.input).expanduser().resolve()
-    output_path = Path(args.output).expanduser().resolve()
-    artifact_output = (
-        Path(args.artifact_output).expanduser().resolve()
-        if args.artifact_output
-        else output_path.with_suffix(".npz")
-    )
-    map_metadata_path = (
-        Path(args.map_metadata).expanduser().resolve()
-        if args.map_metadata
-        else input_path.with_name(f"{input_path.stem}.map.json")
-    )
-
-    roads = load_road_mask(input_path, args.threshold)
-    result, iterations_run, remaining_leaf_nodes = prune_roads(
-        roads,
-        centerline_only=args.centerline_only,
-        max_iterations=args.max_iterations,
-    )
+    output_path, artifact_output = derive_output_paths(input_path)
+    print(f"Loading pruning artifact: {input_path}", flush=True)
+    roads, map_metadata_path = load_road_mask(input_path)
+    print(f"Loaded mask shape: {roads.shape}", flush=True)
+    result, iterations_run, remaining_leaf_nodes = prune_roads(roads)
     final_skeleton = morphology.skeletonize(result)
-
-    # Rescale if reference image is provided
-    if args.reference:
-        reference_path = Path(args.reference).expanduser().resolve()
-        target_size = get_reference_resolution(reference_path)
-        result = rescale_mask_to_resolution(result, target_size)
-        final_skeleton = morphology.skeletonize(result)
-        print(f"Rescaled output to match reference resolution: {target_size}")
 
     save_mask(result, output_path)
     np.savez_compressed(
@@ -462,10 +322,7 @@ def main() -> None:
         skeleton=final_skeleton,
         input_image=str(input_path),
         output_image=str(output_path),
-        map_metadata=str(map_metadata_path),
-        threshold=args.threshold,
-        centerline_only=args.centerline_only,
-        max_iterations=args.max_iterations,
+        map_metadata=str(map_metadata_path) if map_metadata_path else "",
     )
     print(
         "Saved pruned map to "

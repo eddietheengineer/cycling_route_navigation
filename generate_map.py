@@ -34,12 +34,15 @@ import matplotlib
 
 matplotlib.use("Agg")
 
+import numpy as np
 import osmnx as ox
+from PIL import Image
 
 from graph_rendering import save_graph_to_path
 
 
 DEFAULT_PLACE = "Jefferson County, Kentucky, USA"
+RASTER_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff"}
 
 
 def parse_args() -> argparse.Namespace:
@@ -113,7 +116,29 @@ def parse_args() -> argparse.Namespace:
             "suffix."
         ),
     )
+    parser.add_argument(
+        "--mask-output",
+        help=(
+            "Optional compressed road-mask artifact path (.npz). Defaults to the "
+            "image path with a .mask.npz suffix for raster outputs."
+        ),
+    )
     return parser.parse_args()
+
+
+def save_mask_artifact(
+    image_path: Path, mask_output: Path, map_metadata: Path, threshold: int = 128
+) -> None:
+    with Image.open(image_path) as image:
+        mask = np.asarray(image.convert("L")) < threshold
+    mask_output.parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(
+        mask_output,
+        mask=mask,
+        source_image=str(image_path),
+        map_metadata=str(map_metadata),
+        threshold=threshold,
+    )
 
 
 def main() -> None:
@@ -130,6 +155,18 @@ def main() -> None:
         if args.metadata_output
         else output_path.with_name(f"{output_path.stem}.map.json")
     )
+    output_is_raster = output_path.suffix.lower() in RASTER_IMAGE_EXTENSIONS
+    if args.mask_output:
+        if not output_is_raster:
+            raise ValueError(
+                "Cannot generate --mask-output from a non-raster image output. "
+                "Use a raster format like .png."
+            )
+        mask_output = Path(args.mask_output).expanduser().resolve()
+    elif output_is_raster:
+        mask_output = output_path.with_name(f"{output_path.stem}.mask.npz")
+    else:
+        mask_output = None
 
     ox.settings.use_cache = True
     ox.settings.log_console = True
@@ -195,6 +232,8 @@ def main() -> None:
         line_width=args.line_width,
         output_path=output_path,
     )
+    if mask_output is not None:
+        save_mask_artifact(output_path, mask_output, metadata_output)
 
     metadata = {
         "place": args.place,
@@ -205,10 +244,13 @@ def main() -> None:
         "expand_miles": args.expand_miles,
         "graph_output": str(graph_output),
         "output": str(output_path),
+        "mask_output": str(mask_output) if mask_output is not None else None,
     }
     metadata_output.write_text(json.dumps(metadata, indent=2, sort_keys=True))
 
     print(f"Saved map to {output_path}")
+    if mask_output is not None:
+        print(f"Saved mask artifact to {mask_output}")
     print(f"Saved graph to {graph_output}")
     print(f"Saved metadata to {metadata_output}")
 

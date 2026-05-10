@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -53,8 +54,10 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--output",
-        default="output/roads_live_traffic.png",
-        help="Output PNG path.",
+        help=(
+            "Output PNG path. Defaults to the artifact path with a "
+            "_live_traffic.png suffix."
+        ),
     )
     parser.add_argument(
         "--graph",
@@ -222,7 +225,11 @@ def _extract_render_params(metadata: dict[str, object]) -> tuple[float, int, flo
 def main() -> None:
     args = parse_args()
     artifact_path = Path(args.artifact).expanduser().resolve()
-    output_path = Path(args.output).expanduser().resolve()
+    output_path = (
+        Path(args.output).expanduser().resolve()
+        if args.output
+        else artifact_path.with_name(f"{artifact_path.stem}_live_traffic.png")
+    )
     artifact = load_artifact(artifact_path)
 
     mask = np.asarray(artifact["mask"], dtype=bool)
@@ -257,15 +264,42 @@ def main() -> None:
     for lat, lon in points:
         rounded_points.setdefault((round(lat, 5), round(lon, 5)), (lat, lon))
 
+    total_requests = len(rounded_points)
+    if total_requests == 0:
+        raise ValueError("Graph did not produce any segment sample points for traffic.")
+    progress_interval = max(1, total_requests // 20)  # ~5% increments
+    fetch_started = time.perf_counter()
+    print(
+        f"Fetching live traffic for {total_requests} unique road segments...",
+        flush=True,
+    )
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.traffic_workers) as executor:
         future_to_point = {
             executor.submit(traffic_client.fetch_segment, lat, lon): (lat, lon)
             for lat, lon in rounded_points.values()
         }
         samples: dict[tuple[float, float], dict[str, object]] = {}
+        completed = 0
         for future in concurrent.futures.as_completed(future_to_point):
             lat, lon = future_to_point[future]
             samples[(round(lat, 5), round(lon, 5))] = future.result()
+            completed += 1
+            if (
+                completed == 1
+                or completed == total_requests
+                or completed % progress_interval == 0
+            ):
+                elapsed = time.perf_counter() - fetch_started
+                rate = completed / elapsed if elapsed > 0 else 0.0
+                remaining = total_requests - completed
+                eta_seconds = remaining / rate if rate > 0 else float("inf")
+                eta_display = f"{eta_seconds:.1f}s" if eta_seconds != float("inf") else "unknown"
+                print(
+                    f"Traffic fetch progress: {completed}/{total_requests} "
+                    f"({(completed / total_requests) * 100:.0f}%) "
+                    f"- ETA {eta_display}",
+                    flush=True,
+                )
 
     edge_colors = [
         traffic_color_for_segment(samples[(round(lat, 5), round(lon, 5))])

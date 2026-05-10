@@ -90,6 +90,7 @@ python generate_map.py --place "Brooklyn, New York, USA" --output output/brookly
 - `--workers`: Number of worker threads for numeric operations (default: auto-detected)
 - `--graph-output`: Optional GraphML path saved alongside the image for later overlays
 - `--metadata-output`: Optional JSON metadata path saved alongside the image
+- `--mask-output`: Optional `.npz` road-mask artifact for faster downstream loading
 
 **Examples with Options:**
 
@@ -109,15 +110,18 @@ python generate_map.py --place "Austin, Texas, USA" --output output/austin_map.s
 
 ### prune_dead_end_roads.py
 
-Removes dead-end roads from a road map PNG image using skeletonization and graph algorithms.
+Removes dead-end roads from a `.npz` road-mask artifact using skeletonization and graph algorithms.
 
 **Usage:**
 
 ```bash
-python prune_dead_end_roads.py output/louisville_roads.png
+python prune_dead_end_roads.py                    # uses output/roads.mask.npz by default
+python prune_dead_end_roads.py output/roads_complete.mask.npz
 ```
 
-The script also saves a reusable `.npz` artifact containing the pruned mask and skeleton so you can reuse the expensive pruning result later.
+The script writes both outputs in the same directory as the input:
+- `<input_stem>_no_dead_ends.png`
+- `<input_stem>_no_dead_ends.npz`
 
 ### render_live_traffic.py
 
@@ -127,7 +131,9 @@ Renders live traffic colors on top of the pruned road map using TomTom flow data
 
 ```bash
 export TOMTOM_TRAFFIC_API_KEY=...
-python render_live_traffic.py --artifact output/roads_no_dead_ends.npz --output output/roads_live_traffic.png
+python render_live_traffic.py
+# or explicitly:
+python render_live_traffic.py --artifact output/roads_no_dead_ends.npz --output output/roads_no_dead_ends_live_traffic.png
 ```
 
 ### visualize_removed_roads.py
@@ -147,6 +153,7 @@ Generated maps and visualizations are saved in the `output/` folder:
 - `roads.png` - Original road map
 - `roads.graphml` - Reusable original road graph
 - `roads.map.json` - Rendering metadata for the graph/map pair
+- `roads.mask.npz` - Reusable binary road-mask artifact from map generation
 - `roads_expanded.png` - Expanded road map
 - `roads_no_dead_ends.png` - Pruned road map (dead ends removed)
 - `roads_no_dead_ends.npz` - Reusable pruning artifact
