@@ -4,7 +4,29 @@ Tools for generating and analyzing cycling route maps from OpenStreetMap data.
 
 ## Setup
 
-Install dependencies:
+### Create and Activate Virtual Environment
+
+Create a virtual environment:
+
+```bash
+python -m venv venv
+```
+
+Activate the virtual environment:
+
+**macOS/Linux:**
+```bash
+source venv/bin/activate
+```
+
+**Windows:**
+```bash
+venv\Scripts\activate
+```
+
+### Install Dependencies
+
+Install required packages:
 
 ```bash
 pip install -r requirements.txt
@@ -90,7 +112,7 @@ Removes dead-end roads from a road map PNG image using skeletonization and graph
 **Usage:**
 
 ```bash
-python prune_dead_end_roads.py output/roads_expanded.png
+python prune_dead_end_roads.py output/louisville_roads.png
 ```
 
 ### visualize_removed_roads.py

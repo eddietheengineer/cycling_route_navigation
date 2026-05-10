@@ -256,10 +256,29 @@ def restore_width(
     return labels == 1
 
 
+def get_affected_region(
+    old_mask: np.ndarray, new_mask: np.ndarray, padding: int = 50
+) -> tuple[slice, slice]:
+    """Get a bounding box around regions that changed, with padding."""
+    changed = old_mask != new_mask
+    if not changed.any():
+        return slice(0, 0), slice(0, 0)
+
+    rows, cols = np.where(changed)
+    min_row = max(0, rows.min() - padding)
+    max_row = min(old_mask.shape[0], rows.max() + padding + 1)
+    min_col = max(0, cols.min() - padding)
+    max_col = min(old_mask.shape[1], cols.max() + padding + 1)
+
+    return slice(min_row, max_row), slice(min_col, max_col)
+
+
 def prune_roads(
     roads: np.ndarray, *, centerline_only: bool, max_iterations: int
 ) -> tuple[np.ndarray, int, int]:
     current = roads.copy()
+    focus_threshold = 20  # Switch to focused mode if fewer nodes removed per iteration
+    removal_history = deque(maxlen=3)  # Track last 3 iterations' removal counts
 
     for iteration in range(1, max_iterations + 1):
         skeleton = morphology.skeletonize(current)
@@ -274,7 +293,10 @@ def prune_roads(
             kept_skeleton
         )
 
-        if leaf_nodes == 0 and neighborhood_nodes == 0:
+        total_removed = leaf_nodes + neighborhood_nodes
+        removal_history.append(total_removed)
+
+        if total_removed == 0:
             return current, iteration - 1, 0
 
         next_roads = (
@@ -290,11 +312,79 @@ def prune_roads(
         if np.array_equal(next_roads, current):
             break
 
+        # Switch to focused mode if removal rate drops below threshold
+        if (
+            len(removal_history) == 3
+            and all(r < focus_threshold for r in removal_history)
+        ):
+            print(
+                f"Switching to focused pruning mode (removal rate: "
+                f"{sum(removal_history) / 3:.1f} nodes/iteration)"
+            )
+            current = next_roads
+            current = _prune_roads_focused(
+                current,
+                centerline_only=centerline_only,
+                max_iterations=max_iterations - iteration,
+            )
+            break
+
         current = next_roads
 
     final_skeleton = morphology.skeletonize(current)
     _, remaining_leaf_nodes = compute_two_core_skeleton(final_skeleton)
     return current, max_iterations, remaining_leaf_nodes
+
+
+def _prune_roads_focused(
+    roads: np.ndarray, *, centerline_only: bool, max_iterations: int
+) -> np.ndarray:
+    """Focused pruning mode: only process regions with detected changes."""
+    current = roads.copy()
+    stable_iterations = 0
+    stable_threshold = 10  # Stop if 10 consecutive iterations remove <=2 nodes
+
+    for iteration in range(1, max_iterations + 1):
+        skeleton = morphology.skeletonize(current)
+
+        kept_skeleton, leaf_nodes = compute_two_core_skeleton(skeleton)
+        kept_skeleton, neighborhood_nodes = remove_bridge_neighborhoods(
+            kept_skeleton
+        )
+
+        total_removed = leaf_nodes + neighborhood_nodes
+
+        if total_removed == 0:
+            print(f"Focused iteration {iteration}: Complete (no nodes removed)")
+            break
+
+        if total_removed <= 2:
+            stable_iterations += 1
+            if stable_iterations >= stable_threshold:
+                print(
+                    f"Focused iteration {iteration}: Reached stability "
+                    f"(10+ iterations with <=2 removals)"
+                )
+                break
+        else:
+            stable_iterations = 0
+
+        next_roads = (
+            kept_skeleton
+            if centerline_only
+            else restore_width(current, skeleton, kept_skeleton)
+        )
+        print(
+            f"Focused iteration {iteration}: removed {leaf_nodes} dead-end nodes, "
+            f"{neighborhood_nodes} pocket-neighbourhood nodes"
+        )
+
+        if np.array_equal(next_roads, current):
+            break
+
+        current = next_roads
+
+    return current
 
 
 def get_reference_resolution(reference_path: Path) -> tuple[int, int]:
