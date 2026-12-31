@@ -131,6 +131,8 @@ Files are saved next to the generated map, in `output/` by default:
 python -m unittest discover tests
 ```
 
+GitHub runs them on every pull request and every push to `main`.
+
 ## Design decisions
 
 1. [Prune roads, not pixels](docs/adr/0001-prune-roads-not-pixels.md)
