@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+from collections import Counter
+from pathlib import Path
+
+import networkx as nx
+import osmnx as ox
+import pandas as pd
+
+from calm_score import (
+    CAR_FREE,
+    LEVELS,
+    RIDEABLE_SHOULDER_FT,
+    TYPICAL,
+    Road,
+    calm_level,
+    calm_score,
+    has_bike_lane,
+    osm_lanes,
+    osm_speed_mph,
+    road_kind,
+)
+from graph_rendering import MapStyle, save_road_map
+from road_pruning import iter_streets, street_key
+from state_roads import download_state_roads, match_state_roads
+
+METERS_PER_MILE = 1609.344
+# Blue to red stays readable with red-green color blindness.
+COLORS = {"calm": "#2166ac", "okay": "#67a9cf", "busy": "#ef8a62", "avoid": "#b2182b"}
+SCORE_FIELDS = (
+    "calm_score",
+    "calm_level",
+    "speed_mph",
+    "speed_source",
+    "cars_per_day",
+    "cars_source",
+    "own_space",
+)
+LABELS = {
+    "calm": "Calm (85-100)",
+    "okay": "Okay (50-84)",
+    "busy": "Busy (1-49)",
+    "avoid": "Avoid (0)",
+}
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Score how calm each road is for cycling, then draw the result."
+    )
+    parser.add_argument(
+        "input",
+        nargs="?",
+        type=Path,
+        default=Path("output/roads_no_dead_ends.graphml"),
+        help="Road graph (.graphml) written by prune_dead_end_roads.py.",
+    )
+    return parser.parse_args()
+
+
+def _first_known(*choices: tuple[float | None, str]) -> tuple[float, str]:
+    return next((v, source) for v, source in choices if v is not None and pd.notna(v))
+
+
+def score_streets(graph: nx.MultiDiGraph, state: pd.DataFrame) -> None:
+    """Add calm_score, calm_level and the values behind them to every road.
+
+    ``state`` has one row per street, from ``match_state_roads``.
+    """
+    results = {}
+    for (u, v, tags), known in zip(iter_streets(graph), state.itertuples(), strict=True):
+        kind = road_kind(tags)
+        if kind in CAR_FREE:
+            score = calm_score(Road(kind, 0, 0))
+            values = {"calm_score": score, "calm_level": calm_level(score)}
+        else:
+            typical_speed, typical_cars = TYPICAL[kind]
+            speed, speed_source = _first_known(
+                (known.speed_mph, "state"),
+                (osm_speed_mph(tags), "osm"),
+                (typical_speed, "typical"),
+            )
+            cars, cars_source = _first_known(
+                (known.cars_per_day, "state"), (typical_cars, "typical")
+            )
+            lanes = known.lanes if pd.notna(known.lanes) else osm_lanes(tags)
+            own_space = has_bike_lane(tags) or known.shoulder_ft >= RIDEABLE_SHOULDER_FT
+            score = calm_score(Road(kind, speed, cars, lanes, own_space))
+            values = {
+                "calm_score": score,
+                "calm_level": calm_level(score),
+                "speed_mph": round(speed),
+                "speed_source": speed_source,
+                "cars_per_day": round(cars),
+                "cars_source": cars_source,
+                "own_space": bool(own_space),
+            }
+        results[street_key(u, v, tags)] = values
+
+    for u, v, tags in graph.edges(data=True):
+        tags.update(results[street_key(u, v, tags)])
+
+
+def copy_scores(scored: nx.MultiDiGraph, graph: nx.MultiDiGraph) -> None:
+    """Copy scores road by road: projecting a graph can reorder its roads."""
+    for u, v, key, tags in graph.edges(keys=True, data=True):
+        source = scored.edges[u, v, key]
+        tags.update({name: source[name] for name in SCORE_FIELDS if name in source})
+
+
+def print_summary(graph: nx.MultiDiGraph) -> None:
+    miles: Counter = Counter()
+    for _, _, tags in iter_streets(graph):
+        length = float(tags["length"]) / METERS_PER_MILE
+        miles[tags["calm_level"]] += length
+        if "cars_source" in tags and road_kind(tags) != "service":
+            miles["streets"] += length
+            miles["speed known"] += length * (tags["speed_source"] != "typical")
+            miles["cars known"] += length * (tags["cars_source"] != "typical")
+    print("Miles: " + ", ".join(f"{level} {miles[level]:,.0f}" for level in LEVELS))
+    if miles["streets"]:
+        print(
+            f"Speed limit known for {miles['speed known'] / miles['streets']:.0%} of street "
+            f"miles, traffic count for {miles['cars known'] / miles['streets']:.0%}. "
+            "The rest use typical values for the kind of road. (Driveways and parking "
+            "aisles are not counted here.)"
+        )
+
+
+def main() -> None:
+    args = parse_args()
+    input_path = args.input.expanduser().resolve()
+    if input_path.suffix.lower() != ".graphml" or not input_path.exists():
+        raise SystemExit(
+            f"{input_path} is not a road graph. Run generate_map.py and "
+            "prune_dead_end_roads.py first."
+        )
+
+    print(f"Loading {input_path}", flush=True)
+    graph = ox.load_graphml(input_path)
+    style = MapStyle.from_graph(graph)
+    bounds = ox.graph_to_gdfs(graph, edges=False).total_bounds
+
+    print("Getting Kentucky state road data", flush=True)
+    state = download_state_roads(tuple(bounds))
+    if state.empty:
+        print("No state road data here (it only covers Kentucky).")
+    projected = ox.project_graph(graph)
+    matched = match_state_roads(projected, state)
+    score_streets(projected, matched)
+    copy_scores(projected, graph)
+    print_summary(graph)
+
+    stem = input_path.stem.removesuffix("_no_dead_ends")
+    graph_path = input_path.with_name(f"{stem}_scored.graphml")
+    map_path = input_path.with_name(f"{stem}_calm.png")
+    ox.save_graphml(graph, graph_path)
+
+    edges_at: dict[str, list] = {level: [] for level in LEVELS}
+    for u, v, key, level in projected.edges(keys=True, data="calm_level"):
+        edges_at[level].append((u, v, key))
+    save_road_map(
+        map_path,
+        [
+            (projected.edge_subgraph(edges_at[level]), COLORS[level])
+            for level in LEVELS
+        ],
+        extent=projected,
+        style=style,
+        legend={LABELS[level]: COLORS[level] for level in LEVELS},
+    )
+    print(f"Saved {graph_path}\nSaved {map_path}")
+
+
+if __name__ == "__main__":
+    main()

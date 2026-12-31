@@ -34,6 +34,11 @@ def _shape(data: dict) -> tuple | None:
     return min(coords, coords[::-1])
 
 
+def street_key(u: Hashable, v: Hashable, data: dict) -> tuple:
+    """Identify a physical street, whichever direction its edge runs."""
+    return frozenset((u, v)), _shape(data)
+
+
 def iter_streets(graph: nx.MultiDiGraph) -> Iterator[Street]:
     """Yield each physical street once.
 
@@ -42,7 +47,7 @@ def iter_streets(graph: nx.MultiDiGraph) -> Iterator[Street]:
     """
     seen = set()
     for u, v, data in graph.edges(data=True):
-        key = (frozenset((u, v)), _shape(data))
+        key = street_key(u, v, data)
         if key not in seen:
             seen.add(key)
             yield u, v, data

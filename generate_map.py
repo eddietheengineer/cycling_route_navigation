@@ -16,6 +16,7 @@ from road_pruning import mark_beyond_boundary
 
 
 DEFAULT_PLACE = "Jefferson County, Kentucky, USA"
+BIKE_LANE_TAGS = ["cycleway", "cycleway:both", "cycleway:left", "cycleway:right"]
 
 
 def parse_args() -> argparse.Namespace:
@@ -107,6 +108,7 @@ def main() -> None:
 
     ox.settings.use_cache = True
     ox.settings.log_console = True
+    ox.settings.useful_tags_way = [*ox.settings.useful_tags_way, *BIKE_LANE_TAGS]
 
     figsize = args.figsize
     gdf = ox.geocode_to_gdf(args.place)

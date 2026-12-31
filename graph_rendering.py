@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -11,6 +11,7 @@ import matplotlib
 matplotlib.use("Agg")
 
 from matplotlib.collections import LineCollection
+from matplotlib.lines import Line2D
 import matplotlib.pyplot as plt
 import networkx as nx
 import numpy as np
@@ -40,7 +41,8 @@ class MapStyle:
         )
 
 
-def _street_lines(graph: nx.MultiDiGraph) -> list[np.ndarray]:
+def street_lines(graph: nx.MultiDiGraph) -> list[np.ndarray]:
+    """Return the points of each street, in ``iter_streets`` order."""
     nodes = graph.nodes
     lines = []
     for u, v, data in iter_streets(graph):
@@ -64,12 +66,14 @@ def save_road_map(
     *,
     extent: nx.MultiDiGraph,
     style: MapStyle,
+    legend: Mapping[str, str] | None = None,
 ) -> None:
     """Draw (projected graph, color) layers, first layer at the bottom.
 
     ``extent`` sets the area shown, so a pruned map lines up with the full one.
+    ``legend`` maps labels to colors.
     """
-    extent_lines = _street_lines(extent)
+    extent_lines = street_lines(extent)
     if not extent_lines:
         raise ValueError("Cannot draw a map of a graph with no roads.")
     points = np.concatenate(extent_lines)
@@ -84,7 +88,7 @@ def save_road_map(
     ax.set_aspect("equal", adjustable="box")
     ax.set_axis_off()
     for zorder, (graph, color) in enumerate(layers, start=1):
-        lines = extent_lines if graph is extent else _street_lines(graph)
+        lines = extent_lines if graph is extent else street_lines(graph)
         ax.add_collection(
             LineCollection(
                 lines,
@@ -95,6 +99,15 @@ def save_road_map(
                 zorder=zorder,
             ),
             autolim=False,
+        )
+
+    if legend:
+        ax.legend(
+            [Line2D([], [], color=color, linewidth=3) for color in legend.values()],
+            list(legend),
+            loc="lower right",
+            fontsize=style.figsize,
+            frameon=False,
         )
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
