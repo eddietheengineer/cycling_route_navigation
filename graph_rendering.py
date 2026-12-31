@@ -1,153 +1,102 @@
-#!/usr/bin/env python3
+"""Draw road graphs. Every map drawn with the same extent graph lines up."""
 
 from __future__ import annotations
 
-import io
 from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
 
 import matplotlib
 
 matplotlib.use("Agg")
 
-import matplotlib.pyplot as plt
 from matplotlib.collections import LineCollection
+import matplotlib.pyplot as plt
+import networkx as nx
 import numpy as np
-import osmnx as ox
-from PIL import Image
+
+from road_pruning import iter_streets
 
 
-def _geometry_to_segments(geometry) -> list[np.ndarray]:
-    if geometry is None:
-        return []
-    if geometry.geom_type == "LineString":
-        coords = np.asarray(geometry.coords, dtype=float)
-        return [coords[:, :2]] if len(coords) >= 2 else []
-    if geometry.geom_type == "MultiLineString":
-        segments: list[np.ndarray] = []
-        for part in geometry.geoms:
-            coords = np.asarray(part.coords, dtype=float)
-            if len(coords) >= 2:
-                segments.append(coords[:, :2])
-        return segments
-    return []
+@dataclass(frozen=True)
+class MapStyle:
+    figsize: float = 16.0
+    dpi: int = 600
+    line_width: float = 0.4
+
+    def store_on(self, graph: nx.MultiDiGraph) -> None:
+        """Remember the style in the graph, so it is saved in its GraphML file."""
+        graph.graph["map_figsize"] = self.figsize
+        graph.graph["map_dpi"] = self.dpi
+        graph.graph["map_line_width"] = self.line_width
+
+    @classmethod
+    def from_graph(cls, graph: nx.MultiDiGraph) -> MapStyle:
+        attrs = graph.graph
+        return cls(
+            figsize=float(attrs.get("map_figsize", cls.figsize)),
+            dpi=int(attrs.get("map_dpi", cls.dpi)),
+            line_width=float(attrs.get("map_line_width", cls.line_width)),
+        )
 
 
-def build_graph_figure(
-    graph,
-    *,
-    edge_colors: Sequence[str] | str,
-    figsize: float,
-    dpi: int,
-    line_width: float,
-):
-    """Build a matplotlib figure for a graph using one color per edge."""
-    projected = ox.project_graph(graph)
-    edges = ox.graph_to_gdfs(projected, nodes=False, fill_edge_geometry=True)
-    if edges.empty:
-        raise ValueError("Cannot render an empty graph.")
-
-    if isinstance(edge_colors, str):
-        colors = [edge_colors] * len(edges)
-    else:
-        colors = list(edge_colors)
-        if len(colors) != len(edges):
-            raise ValueError(
-                f"edge_colors has {len(colors)} entries but graph has {len(edges)} edges"
+def _street_lines(graph: nx.MultiDiGraph) -> list[np.ndarray]:
+    nodes = graph.nodes
+    lines = []
+    for u, v, data in iter_streets(graph):
+        if "geometry" in data:
+            lines.append(np.asarray(data["geometry"].coords)[:, :2])
+        else:
+            lines.append(
+                np.array(
+                    [
+                        (nodes[u]["x"], nodes[u]["y"]),
+                        (nodes[v]["x"], nodes[v]["y"]),
+                    ]
+                )
             )
+    return lines
 
-    segments: list[np.ndarray] = []
-    expanded_colors: list[str] = []
-    for color, geometry in zip(colors, edges.geometry, strict=True):
-        geometry_segments = _geometry_to_segments(geometry)
-        for segment in geometry_segments:
-            segments.append(segment)
-            expanded_colors.append(color)
 
-    if not segments:
-        raise ValueError("No drawable road segments were found in the graph.")
+def save_road_map(
+    output_path: Path,
+    layers: Sequence[tuple[nx.MultiDiGraph, str]],
+    *,
+    extent: nx.MultiDiGraph,
+    style: MapStyle,
+) -> None:
+    """Draw (projected graph, color) layers, first layer at the bottom.
 
-    fig, ax = plt.subplots(figsize=(figsize, figsize), dpi=dpi)
-    line_collection = LineCollection(
-        segments,
-        colors=expanded_colors,
-        linewidths=line_width,
-        capstyle="round",
-        joinstyle="round",
-        antialiaseds=True,
-    )
-    ax.add_collection(line_collection)
+    ``extent`` sets the area shown, so a pruned map lines up with the full one.
+    """
+    extent_lines = _street_lines(extent)
+    if not extent_lines:
+        raise ValueError("Cannot draw a map of a graph with no roads.")
+    points = np.concatenate(extent_lines)
+    low, high = points.min(axis=0), points.max(axis=0)
+    padding = np.maximum((high - low) * 0.02, 1.0)
+    low, high = low - padding, high + padding
 
-    xs = np.concatenate([segment[:, 0] for segment in segments])
-    ys = np.concatenate([segment[:, 1] for segment in segments])
-    x_range = float(xs.max() - xs.min())
-    y_range = float(ys.max() - ys.min())
-    x_pad = max(x_range * 0.02, 1.0)
-    y_pad = max(y_range * 0.02, 1.0)
-
-    ax.set_xlim(float(xs.min() - x_pad), float(xs.max() + x_pad))
-    ax.set_ylim(float(ys.min() - y_pad), float(ys.max() + y_pad))
+    fig = plt.figure(figsize=(style.figsize, style.figsize), facecolor="white")
+    ax = fig.add_axes((0, 0, 1, 1))
+    ax.set_xlim(low[0], high[0])
+    ax.set_ylim(low[1], high[1])
     ax.set_aspect("equal", adjustable="box")
     ax.set_axis_off()
-    ax.set_facecolor("white")
-    fig.patch.set_facecolor("white")
-    return fig
+    for zorder, (graph, color) in enumerate(layers, start=1):
+        lines = extent_lines if graph is extent else _street_lines(graph)
+        ax.add_collection(
+            LineCollection(
+                lines,
+                colors=color,
+                linewidths=style.line_width,
+                capstyle="round",
+                joinstyle="round",
+                zorder=zorder,
+            ),
+            autolim=False,
+        )
 
-
-def save_graph_to_path(
-    graph,
-    *,
-    edge_colors: Sequence[str] | str,
-    figsize: float,
-    dpi: int,
-    line_width: float,
-    output_path,
-) -> None:
-    fig = build_graph_figure(
-        graph,
-        edge_colors=edge_colors,
-        figsize=figsize,
-        dpi=dpi,
-        line_width=line_width,
-    )
-    savefig_kwargs = {
-        "bbox_inches": "tight",
-        "pad_inches": 0,
-        "facecolor": "white",
-        "edgecolor": "white",
-    }
-    if str(output_path).lower().endswith(".png"):
-        savefig_kwargs["dpi"] = dpi
-    fig.savefig(output_path, **savefig_kwargs)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output_path, dpi=style.dpi, bbox_inches="tight", pad_inches=0)
     plt.close(fig)
-
-
-def render_graph_image(
-    graph,
-    *,
-    edge_colors: Sequence[str] | str,
-    figsize: float,
-    dpi: int,
-    line_width: float,
-) -> Image.Image:
-    """Render a graph to an RGBA image using one color per edge."""
-    fig = build_graph_figure(
-        graph,
-        edge_colors=edge_colors,
-        figsize=figsize,
-        dpi=dpi,
-        line_width=line_width,
-    )
-
-    buffer = io.BytesIO()
-    fig.savefig(
-        buffer,
-        format="png",
-        dpi=dpi,
-        bbox_inches="tight",
-        pad_inches=0,
-        facecolor="white",
-        edgecolor="white",
-    )
-    plt.close(fig)
-    buffer.seek(0)
-    return Image.open(buffer).convert("RGBA").copy()

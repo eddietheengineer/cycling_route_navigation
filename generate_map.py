@@ -3,46 +3,19 @@
 from __future__ import annotations
 
 import argparse
-import json
-import os
 from pathlib import Path
-import sys
 
-
-THREAD_ENV_VARS = (
-    "OMP_NUM_THREADS",
-    "OPENBLAS_NUM_THREADS",
-    "MKL_NUM_THREADS",
-    "NUMEXPR_NUM_THREADS",
-    "VECLIB_MAXIMUM_THREADS",
-)
-
-
-def configure_worker_count(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(add_help=False)
-    parser.add_argument("--workers", type=int, default=max(1, os.cpu_count() or 1))
-    args, _ = parser.parse_known_args(argv)
-    workers = max(1, args.workers)
-    for env_var in THREAD_ENV_VARS:
-        os.environ[env_var] = str(workers)
-    return workers
-
-
-DEFAULT_WORKERS = configure_worker_count(sys.argv[1:])
-
-import matplotlib
-
-matplotlib.use("Agg")
-
-import numpy as np
+import networkx as nx
 import osmnx as ox
-from PIL import Image
+from shapely.geometry import LineString, box
+from shapely.geometry.base import BaseGeometry
+from shapely.prepared import prep
 
-from graph_rendering import save_graph_to_path
+from graph_rendering import MapStyle, save_road_map
+from road_pruning import mark_beyond_boundary
 
 
 DEFAULT_PLACE = "Jefferson County, Kentucky, USA"
-RASTER_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff"}
 
 
 def parse_args() -> argparse.Namespace:
@@ -88,93 +61,58 @@ def parse_args() -> argparse.Namespace:
         help="Road line width.",
     )
     parser.add_argument(
-        "--workers",
-        type=int,
-        default=DEFAULT_WORKERS,
-        help=(
-            "Best-effort worker count for the numeric libraries used during "
-            "projection and rendering. The OSM download itself remains a single request."
-        ),
-    )
-    parser.add_argument(
         "--expand-miles",
         type=float,
         default=0.0,
         help="Expand the area by this many miles in each direction from the place boundary.",
     )
-    parser.add_argument(
-        "--graph-output",
-        help=(
-            "Optional GraphML output path. Defaults to the image path with a .graphml "
-            "suffix so the traffic renderer can reuse the original road graph."
-        ),
-    )
-    parser.add_argument(
-        "--metadata-output",
-        help=(
-            "Optional JSON metadata path. Defaults to the image path with a .map.json "
-            "suffix."
-        ),
-    )
-    parser.add_argument(
-        "--mask-output",
-        help=(
-            "Optional compressed road-mask artifact path (.npz). Defaults to the "
-            "image path with a .mask.npz suffix for raster outputs."
-        ),
-    )
     return parser.parse_args()
 
 
-def save_mask_artifact(
-    image_path: Path, mask_output: Path, map_metadata: Path, threshold: int = 128
-) -> None:
-    with Image.open(image_path) as image:
-        mask = np.asarray(image.convert("L")) < threshold
-    mask_output.parent.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(
-        mask_output,
-        mask=mask,
-        source_image=str(image_path),
-        map_metadata=str(map_metadata),
-        threshold=threshold,
+def download_roads(area: BaseGeometry, network_type: str) -> nx.MultiDiGraph:
+    """Download the roads in an area, following roads that cross its boundary.
+
+    Those roads run to their first junction outside, which is marked so that
+    pruning knows they continue.
+    """
+    graph = ox.graph_from_polygon(
+        area,
+        network_type=network_type,
+        simplify=True,
+        retain_all=True,
+        truncate_by_edge=True,
     )
+    points = ox.graph_to_gdfs(graph, edges=False).geometry
+    outside = set(points.index[~points.intersects(area)])
+
+    # Drop roads that never enter the area.
+    prepared_area = prep(area)
+    never_inside = []
+    for u, v, key, data in graph.edges(keys=True, data=True):
+        if u in outside and v in outside:
+            line = data.get("geometry") or LineString([points[u], points[v]])
+            if not prepared_area.intersects(line):
+                never_inside.append((u, v, key))
+    graph.remove_edges_from(never_inside)
+
+    mark_beyond_boundary(graph, outside)
+    return graph
 
 
 def main() -> None:
     args = parse_args()
     output_path = Path(args.output).expanduser().resolve()
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    graph_output = (
-        Path(args.graph_output).expanduser().resolve()
-        if args.graph_output
-        else output_path.with_name(f"{output_path.stem}.graphml")
-    )
-    metadata_output = (
-        Path(args.metadata_output).expanduser().resolve()
-        if args.metadata_output
-        else output_path.with_name(f"{output_path.stem}.map.json")
-    )
-    output_is_raster = output_path.suffix.lower() in RASTER_IMAGE_EXTENSIONS
-    if args.mask_output:
-        if not output_is_raster:
-            raise ValueError(
-                "Cannot generate --mask-output from a non-raster image output. "
-                "Use a raster format like .png."
-            )
-        mask_output = Path(args.mask_output).expanduser().resolve()
-    elif output_is_raster:
-        mask_output = output_path.with_name(f"{output_path.stem}.mask.npz")
-    else:
-        mask_output = None
+    graph_path = output_path.with_suffix(".graphml")
 
     ox.settings.use_cache = True
     ox.settings.log_console = True
 
     figsize = args.figsize
+    gdf = ox.geocode_to_gdf(args.place)
+    area = gdf.union_all()
     if args.expand_miles > 0:
         # Get bounds of the place and expand by the specified distance
-        gdf = ox.geocode_to_gdf(args.place)
         bounds = gdf.total_bounds  # [minx, miny, maxx, maxy]
         
         # Convert miles to degrees (approximate at this latitude)
@@ -202,57 +140,19 @@ def main() -> None:
         lon_scale = expanded_lon_miles / original_lon_miles if original_lon_miles > 0 else 1.0
         figsize = args.figsize * max(lat_scale, lon_scale)
         
-        # bbox format for OSMnx: (left, bottom, right, top) = (west, south, east, north)
-        bbox = (west, south, east, north)
-        
-        graph = ox.graph_from_bbox(
-            bbox,
-            network_type=args.network_type,
-            simplify=True,
-            retain_all=True,
-            truncate_by_edge=False,
-        )
+        area = box(west, south, east, north)
         print(f"Expanded area by {args.expand_miles} miles in each direction")
         print(f"Adjusted figsize from {args.figsize} to {figsize:.1f} to maintain resolution")
-    else:
-        graph = ox.graph_from_place(
-            args.place,
-            network_type=args.network_type,
-            simplify=True,
-            retain_all=True,
-            truncate_by_edge=False,
-        )
 
-    ox.save_graphml(graph, graph_output)
-    save_graph_to_path(
-        graph,
-        edge_colors="black",
-        figsize=figsize,
-        dpi=args.dpi,
-        line_width=args.line_width,
-        output_path=output_path,
-    )
-    if mask_output is not None:
-        save_mask_artifact(output_path, mask_output, metadata_output)
+    graph = download_roads(area, args.network_type)
+    style = MapStyle(figsize=figsize, dpi=args.dpi, line_width=args.line_width)
+    style.store_on(graph)
+    ox.save_graphml(graph, graph_path)
 
-    metadata = {
-        "place": args.place,
-        "network_type": args.network_type,
-        "figsize": figsize,
-        "dpi": args.dpi,
-        "line_width": args.line_width,
-        "expand_miles": args.expand_miles,
-        "graph_output": str(graph_output),
-        "output": str(output_path),
-        "mask_output": str(mask_output) if mask_output is not None else None,
-    }
-    metadata_output.write_text(json.dumps(metadata, indent=2, sort_keys=True))
-
+    projected = ox.project_graph(graph)
+    save_road_map(output_path, [(projected, "black")], extent=projected, style=style)
     print(f"Saved map to {output_path}")
-    if mask_output is not None:
-        print(f"Saved mask artifact to {mask_output}")
-    print(f"Saved graph to {graph_output}")
-    print(f"Saved metadata to {metadata_output}")
+    print(f"Saved road graph to {graph_path}")
 
 
 if __name__ == "__main__":
