@@ -1,4 +1,8 @@
+geopandas
 matplotlib>=3.8,<4
 networkx>=3,<4
 numpy
 osmnx>=2,<3
+pandas
+requests
+shapely>=2
