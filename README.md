@@ -36,7 +36,7 @@ pip install -r requirements.txt
 
 ### generate_map.py
 
-Generates a black-on-white road map using [OSMnx](https://osmnx.readthedocs.io/).
+Downloads the roads for an area with [OSMnx](https://osmnx.readthedocs.io/), saves them as a road graph (`.graphml`), and draws a black-on-white map. Roads that cross the area's boundary are followed to their first junction outside.
 
 **Basic Usage:**
 
@@ -87,7 +87,6 @@ python generate_map.py --place "Brooklyn, New York, USA" --output output/brookly
 - `--dpi`: Raster DPI for PNG output (default: 600)
 - `--line-width`: Road line width in pixels (default: 0.4)
 - `--expand-miles`: Expand the area by this many miles in each direction (default: 0.0)
-- `--workers`: Number of worker threads for numeric operations (default: auto-detected)
 
 **Examples with Options:**
 
@@ -107,32 +106,36 @@ python generate_map.py --place "Austin, Texas, USA" --output output/austin_map.s
 
 ### prune_dead_end_roads.py
 
-Removes dead-end roads from a road map PNG image using skeletonization and graph algorithms.
+Removes dead ends from the road graph, then draws the result. It keeps roads that leave the area. [ADR 2](docs/adr/0002-what-counts-as-a-dead-end.md) lists exactly what is kept and removed.
 
 **Usage:**
 
 ```bash
-python prune_dead_end_roads.py output/louisville_roads.png
-```
-
-### visualize_removed_roads.py
-
-Creates a visualization comparing original and pruned road maps, showing removed roads in red.
-
-**Usage:**
-
-```bash
-python visualize_removed_roads.py --original output/roads_expanded.png --pruned output/roads_no_dead_ends.png
+python prune_dead_end_roads.py                      # uses output/roads.graphml
+python prune_dead_end_roads.py output/austin_map.graphml
 ```
 
 ## Output
 
-Generated maps and visualizations are saved in the `output/` folder:
+Files are saved next to the generated map, in `output/` by default:
 
-- `roads.png` - Original road map
-- `roads_expanded.png` - Expanded road map
-- `roads_no_dead_ends.png` - Pruned road map (dead ends removed)
-- `roads_removed_visualization.png` - Visualization of removed roads
+- `roads.png` - All roads
+- `roads.graphml` - Road graph, the input for pruning
+- `roads_no_dead_ends.png` - Roads left after pruning
+- `roads_no_dead_ends.graphml` - Road graph after pruning
+- `roads_removed.png` - Kept roads in black, removed roads in red
+
+## Tests
+
+```bash
+python -m unittest discover tests
+```
+
+## Design decisions
+
+1. [Prune roads, not pixels](docs/adr/0001-prune-roads-not-pixels.md)
+2. [What counts as a dead end](docs/adr/0002-what-counts-as-a-dead-end.md)
+3. [No live traffic yet](docs/adr/0003-no-live-traffic-yet.md)
 
 ## Cache
 

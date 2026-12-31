@@ -3,38 +3,16 @@
 from __future__ import annotations
 
 import argparse
-import os
 from pathlib import Path
-import sys
 
-
-THREAD_ENV_VARS = (
-    "OMP_NUM_THREADS",
-    "OPENBLAS_NUM_THREADS",
-    "MKL_NUM_THREADS",
-    "NUMEXPR_NUM_THREADS",
-    "VECLIB_MAXIMUM_THREADS",
-)
-
-
-def configure_worker_count(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(add_help=False)
-    parser.add_argument("--workers", type=int, default=max(1, os.cpu_count() or 1))
-    args, _ = parser.parse_known_args(argv)
-    workers = max(1, args.workers)
-    for env_var in THREAD_ENV_VARS:
-        os.environ[env_var] = str(workers)
-    return workers
-
-
-DEFAULT_WORKERS = configure_worker_count(sys.argv[1:])
-
-import matplotlib
-
-matplotlib.use("Agg")
-
-import matplotlib.pyplot as plt
+import networkx as nx
 import osmnx as ox
+from shapely.geometry import LineString, box
+from shapely.geometry.base import BaseGeometry
+from shapely.prepared import prep
+
+from graph_rendering import MapStyle, save_road_map
+from road_pruning import mark_beyond_boundary
 
 
 DEFAULT_PLACE = "Jefferson County, Kentucky, USA"
@@ -83,15 +61,6 @@ def parse_args() -> argparse.Namespace:
         help="Road line width.",
     )
     parser.add_argument(
-        "--workers",
-        type=int,
-        default=DEFAULT_WORKERS,
-        help=(
-            "Best-effort worker count for the numeric libraries used during "
-            "projection and rendering. The OSM download itself remains a single request."
-        ),
-    )
-    parser.add_argument(
         "--expand-miles",
         type=float,
         default=0.0,
@@ -100,18 +69,50 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def download_roads(area: BaseGeometry, network_type: str) -> nx.MultiDiGraph:
+    """Download the roads in an area, following roads that cross its boundary.
+
+    Those roads run to their first junction outside, which is marked so that
+    pruning knows they continue.
+    """
+    graph = ox.graph_from_polygon(
+        area,
+        network_type=network_type,
+        simplify=True,
+        retain_all=True,
+        truncate_by_edge=True,
+    )
+    points = ox.graph_to_gdfs(graph, edges=False).geometry
+    outside = set(points.index[~points.intersects(area)])
+
+    # Drop roads that never enter the area.
+    prepared_area = prep(area)
+    never_inside = []
+    for u, v, key, data in graph.edges(keys=True, data=True):
+        if u in outside and v in outside:
+            line = data.get("geometry") or LineString([points[u], points[v]])
+            if not prepared_area.intersects(line):
+                never_inside.append((u, v, key))
+    graph.remove_edges_from(never_inside)
+
+    mark_beyond_boundary(graph, outside)
+    return graph
+
+
 def main() -> None:
     args = parse_args()
     output_path = Path(args.output).expanduser().resolve()
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    graph_path = output_path.with_suffix(".graphml")
 
     ox.settings.use_cache = True
     ox.settings.log_console = True
 
     figsize = args.figsize
+    gdf = ox.geocode_to_gdf(args.place)
+    area = gdf.union_all()
     if args.expand_miles > 0:
         # Get bounds of the place and expand by the specified distance
-        gdf = ox.geocode_to_gdf(args.place)
         bounds = gdf.total_bounds  # [minx, miny, maxx, maxy]
         
         # Convert miles to degrees (approximate at this latitude)
@@ -139,55 +140,19 @@ def main() -> None:
         lon_scale = expanded_lon_miles / original_lon_miles if original_lon_miles > 0 else 1.0
         figsize = args.figsize * max(lat_scale, lon_scale)
         
-        # bbox format for OSMnx: (left, bottom, right, top) = (west, south, east, north)
-        bbox = (west, south, east, north)
-        
-        graph = ox.graph_from_bbox(
-            bbox,
-            network_type=args.network_type,
-            simplify=True,
-            retain_all=True,
-            truncate_by_edge=False,
-        )
+        area = box(west, south, east, north)
         print(f"Expanded area by {args.expand_miles} miles in each direction")
         print(f"Adjusted figsize from {args.figsize} to {figsize:.1f} to maintain resolution")
-    else:
-        graph = ox.graph_from_place(
-            args.place,
-            network_type=args.network_type,
-            simplify=True,
-            retain_all=True,
-            truncate_by_edge=False,
-        )
-    
-    graph = ox.project_graph(graph)
 
-    fig, ax = ox.plot_graph(
-        graph,
-        bgcolor="white",
-        node_size=0,
-        edge_color="black",
-        edge_linewidth=args.line_width,
-        edge_alpha=1.0,
-        show=False,
-        close=False,
-        figsize=(figsize, figsize),
-    )
+    graph = download_roads(area, args.network_type)
+    style = MapStyle(figsize=figsize, dpi=args.dpi, line_width=args.line_width)
+    style.store_on(graph)
+    ox.save_graphml(graph, graph_path)
 
-    ax.set_axis_off()
-    ax.set_facecolor("white")
-    fig.patch.set_facecolor("white")
-    fig.savefig(
-        output_path,
-        dpi=args.dpi,
-        bbox_inches="tight",
-        pad_inches=0,
-        facecolor="white",
-        edgecolor="white",
-    )
-    plt.close(fig)
-
+    projected = ox.project_graph(graph)
+    save_road_map(output_path, [(projected, "black")], extent=projected, style=style)
     print(f"Saved map to {output_path}")
+    print(f"Saved road graph to {graph_path}")
 
 
 if __name__ == "__main__":
