@@ -13,11 +13,17 @@ traffic counts.
 
 Use the first of these that has a value:
 
-1. **Kentucky state data (KYTC).** One free layer has speed limits, traffic counts,
-   lanes and shoulder widths. It covers most collectors and arterials, and few
-   local streets.
+1. **Official road data.** Both layers are free and have speed limits, traffic counts,
+   lanes and shoulder widths. They cover most collectors and arterials, and few local
+   streets.
+   - Kentucky: the state's own layer (KYTC).
+   - Indiana: the federal Highway Performance Monitoring System (HPMS), 2024, which
+     the Indiana Department of Transportation reports to.
 2. **OpenStreetMap**, for speed limits, lanes and bike lanes.
-3. **A typical value** for the kind of road, for speed and traffic.
+3. **The legal limit**, 55 mph, for Indiana country roads that officially have no posted
+   limit and do have a traffic count. Uncounted ones get a typical value instead:
+   most are small county lanes, and 55 mph would mark them all "avoid".
+4. **A typical value** for the kind of road, for speed and traffic.
 
 Every scored road records which one was used (`speed_source`, `cars_source`).
 
@@ -31,15 +37,31 @@ the state does cover.
 In Jefferson County, 94% or more of matched miles on each main kind of road have the
 same name in both sources. Where both have a speed limit, they agree on 91% of roads.
 
+## How good the Indiana data is
+
+Within 40 miles of Louisville:
+
+- It raises main roads with a real traffic count from 62% to 89% of miles.
+- Lanes agree with OpenStreetMap on 92% of roads.
+- **Posted limits agree with OpenStreetMap on only 57% of 189 miles**, and are within
+  5 mph on 77%. They match Indiana DOT's own records on 99%, so the copy is faithful. A
+  third source, from Purdue University, sides with each about equally where they
+  differ. Treat Indiana speed limits as less certain than Kentucky's.
+- They are still better than typical values: on those miles they differ from
+  OpenStreetMap by 4 mph on average, and typical values by 10.
+
 ## Not used
 
 - **TomTom:** it reports current speed, not how many cars use a road. See
   [ADR 3](0003-no-live-traffic-yet.md).
+- **Indiana's street centerlines:** the only speed limits near Louisville are from
+  Clark County, and 95% of them are 30 mph, which looks like a placeholder.
+- **Indiana's open traffic count layer (LRSE_AADT):** its counts are from 2014.
 - **Strava heatmap:** [Strava's terms](https://www.strava.com/legal/terms) prohibit
   automated collection.
 - **`lane_markings`, `divider` and `width` tags:** on 1% or less of street miles.
 
 ## Limits
 
-The state data covers only Kentucky. Elsewhere, scores use OpenStreetMap and typical
-values.
+Official data covers only Kentucky and Indiana. Elsewhere, scores use OpenStreetMap and
+typical values. HPMS exists for every state, so others could be added the same way.

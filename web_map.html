@@ -30,7 +30,8 @@ const LEVELS = __LEVELS__, SCALE = __SCALE__, AVOID_COLOR = __AVOID__;
 const SERVICE_COLOR = "#b5b5b5";
 // How far in you have to zoom before each group of roads is drawn.
 const GROUPS = { service: 14, local: 11, main: 0, path: 0 };
-const SOURCES = { state: "Kentucky state data", osm: "OpenStreetMap" };
+const SOURCES = { state: "official road data", osm: "OpenStreetMap",
+  legal: "state law, none posted" };
 const hint = document.getElementById("hint");
 
 async function loadRoads() {
@@ -70,7 +71,7 @@ async function start() {
   const map = new maplibregl.Map({
     container: "map", style: "https://tiles.openfreemap.org/styles/positron",
     bounds: data.bounds, fitBoundsOptions: { padding: 20 }, maxPitch: 0, dragRotate: false,
-    attributionControl: { customAttribution: "Road data: Kentucky Transportation Cabinet" },
+    attributionControl: { customAttribution: "Road data: Kentucky Transportation Cabinet, US DOT HPMS" },
   });
   map.touchZoomRotate.disableRotation();
   map.addControl(new maplibregl.NavigationControl({ showCompass: false }));

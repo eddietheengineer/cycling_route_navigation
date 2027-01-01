@@ -122,7 +122,7 @@ python prune_dead_end_roads.py output/austin_map.graphml
 
 ### score_roads.py
 
-Scores how calm each road is for cycling, from 0 (avoid) to 100, using Kentucky state data for speed limits, traffic counts, lanes and shoulders. Outside Kentucky it uses only OpenStreetMap and typical values. [ADR 5](docs/adr/0005-calm-score.md) explains the score.
+Scores how calm each road is for cycling, from 0 (avoid) to 100, using official road data for Kentucky and Indiana: speed limits, traffic counts, lanes and shoulders. Elsewhere it uses only OpenStreetMap and typical values. [ADR 4](docs/adr/0004-where-road-data-comes-from.md) explains the sources. [ADR 5](docs/adr/0005-calm-score.md) explains the score.
 
 **Usage:**
 

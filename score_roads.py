@@ -91,6 +91,7 @@ def score_streets(graph: nx.MultiDiGraph, state: pd.DataFrame) -> None:
             speed, speed_source = _first_known(
                 (known.speed_mph, "state"),
                 (osm_speed_mph(tags), "osm"),
+                (known.legal_speed_mph, "legal"),
                 (typical_speed, "typical"),
             )
             cars, cars_source = _first_known(
@@ -155,10 +156,10 @@ def main() -> None:
     style = MapStyle.from_graph(graph)
     bounds = ox.graph_to_gdfs(graph, edges=False).total_bounds
 
-    print("Getting Kentucky state road data", flush=True)
+    print("Getting official road data for Kentucky and Indiana", flush=True)
     state = download_state_roads(tuple(bounds))
     if state.empty:
-        print("No state road data here (it only covers Kentucky).")
+        print("No official road data here (only Kentucky and Indiana are covered).")
     projected = ox.project_graph(graph)
     matched = match_state_roads(projected, state)
     score_streets(projected, matched)

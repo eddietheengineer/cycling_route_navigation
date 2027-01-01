@@ -24,7 +24,7 @@ python -m unittest discover tests
 - **`graph_rendering.py`** - Draws one or more road graphs as colored layers.
 - **`generate_map.py`** - Downloads roads, marks junctions beyond the boundary, saves the graph and draws it.
 - **`prune_dead_end_roads.py`** - Loads the graph, prunes it, saves and draws the result.
-- **`state_roads.py`** - Downloads Kentucky's road data and matches it to the graph.
+- **`state_roads.py`** - Downloads official road data for Kentucky and Indiana and matches it to the graph. Each `Source` describes one state.
 - **`calm_score.py`** - The calm score. Works on plain values; knows nothing about graphs or images.
 - **`score_roads.py`** - Combines the two, then saves and draws the result.
 - **`make_web_map.py`** - Packs the scored roads into `web_map.html`, the page template.
