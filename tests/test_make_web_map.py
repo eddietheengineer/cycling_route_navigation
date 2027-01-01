@@ -49,22 +49,22 @@ class WebMap(unittest.TestCase):
         self.assertEqual(street[6:], [25, "typical", 500, "typical", False])
         self.assertEqual(path[2:], ["cycleway", "path", 100, "calm"])
 
-    def test_roads_with_any_assumed_value_can_be_gray(self):
+    def test_roads_without_a_recorded_speed_limit_can_be_gray(self):
         def level(speed_source, cars_source):
             graph = small_graph()
             for _, _, tags in graph.edges(1, data=True):
                 tags.update(speed_source=speed_source, cars_source=cars_source)
-            street, path = web_map_data(graph, gray_assumed=True)["roads"]
-            self.assertEqual(path[5], "calm")  # no cars, so nothing is assumed
+            street, path = web_map_data(graph, gray_unknown_speed=True)["roads"]
+            self.assertEqual(path[5], "calm")  # no cars, so it needs no speed limit
             return street[5]
 
-        self.assertEqual(level("state", "state"), "calm")
-        self.assertEqual(level("osm", "state"), "calm")
-        for sources in (("state", "typical"), ("typical", "state"), ("legal", "state")):
-            self.assertEqual(level(*sources), "assumed")
+        for speed_source in ("state", "osm", "county"):
+            self.assertEqual(level(speed_source, "typical"), "calm")
+        for speed_source in ("legal", "nearby", "typical"):
+            self.assertEqual(level(speed_source, "state"), "unknown")
         self.assertEqual(web_map_data(small_graph())["roads"][0][5], "calm")
-        gray = "Not enough data"
-        self.assertIn(gray, web_page(web_map_data(small_graph(), gray_assumed=True)))
+        gray = "Speed limit unknown"
+        self.assertIn(gray, web_page(web_map_data(small_graph(), gray_unknown_speed=True)))
         self.assertNotIn(gray, web_page(web_map_data(small_graph())))
 
     def test_page_contains_the_data_and_no_road_name_can_break_it(self):
