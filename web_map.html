@@ -26,12 +26,12 @@
 <div id="legend"><div id="levels"></div><p id="hint">Loading roads…</p></div>
 <script id="data" type="text/plain">__DATA__</script>
 <script>
-const LEVELS = __LEVELS__, SCALE = __SCALE__, AVOID_COLOR = __AVOID__;
-const SERVICE_COLOR = "#b5b5b5";
+const LEVELS = __LEVELS__, SCALE = __SCALE__, AVOID_COLOR = __AVOID__, GRAY = __GRAY__;
 // How far in you have to zoom before each group of roads is drawn.
 const GROUPS = { service: 14, local: 11, main: 0, path: 0 };
 const SOURCES = { state: "official road data", osm: "OpenStreetMap",
-  legal: "state law, none posted" };
+  legal: "state law, none posted", nearby: "estimated from nearby roads",
+  typical: "assumed from the kind of road" };
 const hint = document.getElementById("hint");
 
 async function loadRoads() {
@@ -52,11 +52,12 @@ function toFeature(road, id, step) {
 
 function describe(road) {
   const [, name, kind, group, score, level, speed, speedSource, cars, carsSource, ownSpace] = road;
-  const source = key => SOURCES[key] ?? "assumed from the kind of road";
+  const source = key => SOURCES[key];
   const box = document.createElement("div");
   const add = (tag, text) => box.appendChild(document.createElement(tag)).textContent = text;
   add("h2", name || "Unnamed road");
-  add("p", `Calm score: ${score} (${level})`);
+  add("p", level === "assumed" ? "No score: speed limit or traffic is not recorded"
+    : `Calm score: ${score} (${level})`);
   add("p", `Kind: ${kind.replace("_", " ")}`);
   if (speed !== undefined && group !== "service") {
     add("p", `Speed limit: ${speed} mph (${source(speedSource)})`);
@@ -105,13 +106,14 @@ async function start() {
       data: { type: "FeatureCollection", features: data.roads.map((r, i) => toFeature(r, i, data.step)) } });
     const labels = map.getStyle().layers.find(layer => layer.type === "symbol")?.id;
     const score = ["get", "score"];
-    const color = ["case", ["==", score, 0], AVOID_COLOR, ["interpolate", ["linear"], score, ...SCALE.flat()]];
+    const assumed = ["==", ["get", "level"], "assumed"];
+    const color = ["case", assumed, GRAY, ["==", score, 0], AVOID_COLOR, ["interpolate", ["linear"], score, ...SCALE.flat()]];
     for (const group of layers) {
       map.addLayer({
         id: group, type: "line", source: "roads", minzoom: GROUPS[group], filter: filter(group),
-        layout: { "line-cap": "round", "line-join": "round", "line-sort-key": ["-", 0, score] },
+        layout: { "line-cap": "round", "line-join": "round", "line-sort-key": ["case", assumed, -101, ["-", 0, score]] },
         paint: {
-          "line-color": group === "service" ? SERVICE_COLOR : color,
+          "line-color": group === "service" ? GRAY : color,
           "line-width": ["interpolate", ["linear"], ["zoom"], 8, 1, 12, group === "local" ? 1.3 : 2.2,
             16, group === "service" ? 2 : 5],
         },

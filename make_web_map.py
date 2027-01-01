@@ -17,13 +17,14 @@ import shapely
 from calm_score import CAR_FREE, road_kind
 from graph_rendering import street_lines
 from road_pruning import iter_streets
-from score_roads import AVOID_COLOR, COLOR_SCALE, score_color
+from score_roads import AVOID_COLOR, COLOR_SCALE, RECORDED, score_color
 
 TEMPLATE = Path(__file__).with_name("web_map.html")
 # Coordinates are stored as whole steps of this many degrees (about 1 m).
 STEP_DEG = 1e-5
 SIMPLIFY_DEG = 2e-5
 LOCAL = {"residential", "living_street"}
+GRAY = "#b5b5b5"
 # Level, label, and the scores to show in the legend from left to right.
 LEGEND = (
     ("calm", "Calm (85-100)", (85, 100)),
@@ -44,6 +45,12 @@ def parse_args() -> argparse.Namespace:
         default=Path("output/roads_scored.graphml"),
         help="Road graph (.graphml) written by score_roads.py.",
     )
+    parser.add_argument(
+        "--gray-assumed",
+        action="store_true",
+        help="Draw roads in gray, without a score, if their speed limit or traffic "
+        "count is assumed. Writes a separate page.",
+    )
     return parser.parse_args()
 
 
@@ -56,7 +63,14 @@ def road_group(kind: str) -> str:
     return "local" if kind in LOCAL else "main"
 
 
-def web_map_data(graph: nx.MultiDiGraph) -> dict:
+def is_assumed(tags: dict) -> bool:
+    """True if the speed limit or traffic count is an estimate."""
+    return "speed_mph" in tags and not (
+        tags["speed_source"] in RECORDED and tags["cars_source"] in RECORDED
+    )
+
+
+def web_map_data(graph: nx.MultiDiGraph, gray_assumed: bool = False) -> dict:
     """Return the streets of an unprojected scored graph in a compact form.
 
     Each road is [line, name, kind, group, score, level, speed, speed source, cars,
@@ -76,7 +90,7 @@ def web_map_data(graph: nx.MultiDiGraph) -> dict:
             kind,
             road_group(kind),
             int(tags["calm_score"]),
-            tags["calm_level"],
+            "assumed" if gray_assumed and is_assumed(tags) else tags["calm_level"],
         ]
         if "speed_mph" in tags:
             road += [
@@ -97,11 +111,14 @@ def web_page(data: dict) -> str:
         [level, label, [score_color(score) for score in scores]]
         for level, label, scores in LEGEND
     ]
+    if any(road[5] == "assumed" for road in data["roads"]):
+        levels.append(["assumed", "Not enough data", [GRAY, GRAY]])
     return (
         TEMPLATE.read_text(encoding="utf-8")
         .replace("__LEVELS__", json.dumps(levels))
         .replace("__SCALE__", json.dumps(COLOR_SCALE))
         .replace("__AVOID__", json.dumps(AVOID_COLOR))
+        .replace("__GRAY__", json.dumps(GRAY))
         .replace("__DATA__", base64.b64encode(packed).decode())
     )
 
@@ -116,10 +133,11 @@ def main() -> None:
     graph = ox.load_graphml(input_path)
     if not all("calm_score" in tags for _, _, tags in graph.edges(data=True)):
         raise SystemExit(f"{input_path.name} has no scores. Run score_roads.py first.")
-    data = web_map_data(graph)
+    data = web_map_data(graph, args.gray_assumed)
 
+    ending = "_calm_known.html" if args.gray_assumed else "_calm.html"
     output_path = input_path.with_name(
-        f"{input_path.stem.removesuffix('_scored')}_calm.html"
+        input_path.stem.removesuffix("_scored") + ending
     )
     output_path.write_text(web_page(data), encoding="utf-8")
     size_mb = output_path.stat().st_size / 1e6

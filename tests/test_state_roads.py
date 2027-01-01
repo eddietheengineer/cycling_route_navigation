@@ -133,6 +133,38 @@ class Scoring(unittest.TestCase):
             edge = graph.edges[1, 2, 0]
             self.assertEqual((edge["speed_mph"], edge["speed_source"]), expected)
 
+    def test_missing_values_come_from_nearby_roads_of_the_same_kind(self):
+        def road(y, kind, name=None):
+            tags = {"highway": kind, **({"name": name} if name else {})}
+            return (y, y + 1, [(0, y), (500, y)], tags)
+
+        counted = [road(100 * i, "tertiary", "Counted Rd") for i in range(5)]
+        graph = road_graph(*counted, road(900, "tertiary"), road(1000, "residential"))
+        state = state_roads(
+            *(([(0, 100 * i), (500, 100 * i)], "COUNTED RD", 45 + i) for i in range(5))
+        )
+        score_streets(graph, match_state_roads(graph, state))
+        edge, street = graph.edges[900, 901, 0], graph.edges[1000, 1001, 0]
+        self.assertEqual((edge["speed_mph"], edge["speed_source"]), (47, "nearby"))
+        self.assertEqual((edge["cars_per_day"], edge["cars_source"]), (4700, "nearby"))
+        self.assertEqual((street["speed_mph"], street["cars_per_day"]), (25, 500))
+
+    def test_only_country_residential_roads_use_nearby_speeds(self):
+        def speed_of_last_street(spacing):
+            roads, rows = [], []
+            for i in range(12):
+                line = [(0, spacing * i), (500, spacing * i)]
+                name = {"name": "Counted Rd"} if i < 11 else {}
+                roads.append((2 * i, 2 * i + 1, line, {"highway": "residential", **name}))
+                rows.append((line, "COUNTED RD", 45))
+            graph = road_graph(*roads)
+            score_streets(graph, match_state_roads(graph, state_roads(*rows[:11])))
+            self.assertEqual(graph.edges[22, 23, 0]["cars_source"], "typical")
+            return graph.edges[22, 23, 0]["speed_mph"]
+
+        self.assertEqual(speed_of_last_street(spacing=100), 25)
+        self.assertEqual(speed_of_last_street(spacing=800), 45)
+
     def test_copying_scores_does_not_depend_on_road_order(self):
         reordered = nx.MultiDiGraph(crs=METERS)
         for u, v, key in reversed(list(self.graph.edges(keys=True))):

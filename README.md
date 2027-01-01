@@ -122,7 +122,7 @@ python prune_dead_end_roads.py output/austin_map.graphml
 
 ### score_roads.py
 
-Scores how calm each road is for cycling, from 0 (avoid) to 100, using official road data for Kentucky and Indiana: speed limits, traffic counts, lanes and shoulders. Elsewhere it uses only OpenStreetMap and typical values. [ADR 4](docs/adr/0004-where-road-data-comes-from.md) explains the sources. [ADR 5](docs/adr/0005-calm-score.md) explains the score.
+Scores how calm each road is for cycling, from 0 (avoid) to 100, using official road data for Kentucky and Indiana: speed limits, traffic counts, lanes and shoulders. Missing values are estimated from nearby roads of the same kind. [ADR 4](docs/adr/0004-where-road-data-comes-from.md) explains the sources and [ADR 6](docs/adr/0006-estimates-from-nearby-roads.md) the estimates. [ADR 5](docs/adr/0005-calm-score.md) explains the score.
 
 **Usage:**
 
@@ -140,7 +140,10 @@ Turns the scored roads into one web page with a zoomable map. Click a road for i
 
 ```bash
 python make_web_map.py                              # uses output/roads_scored.graphml
+python make_web_map.py --gray-assumed               # only colors roads with real data
 ```
+
+With `--gray-assumed`, roads are gray and have no score unless both their speed limit and traffic count are recorded. This goes in a separate page, `roads_calm_known.html`.
 
 Open the `.html` file in a browser. It needs an internet connection for the map library and the [OpenFreeMap](https://openfreemap.org/) background.
 

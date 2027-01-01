@@ -21,9 +21,10 @@ Use the first of these that has a value:
      the Indiana Department of Transportation reports to.
 2. **OpenStreetMap**, for speed limits, lanes and bike lanes.
 3. **The legal limit**, 55 mph, for Indiana country roads that officially have no posted
-   limit and do have a traffic count. Uncounted ones get a typical value instead:
-   most are small county lanes, and 55 mph would mark them all "avoid".
-4. **A typical value** for the kind of road, for speed and traffic.
+   limit and do have a traffic count. Uncounted ones get an estimate instead: most
+   are small county lanes, where few people drive that fast.
+4. **An estimate from nearby roads** of the same kind, or a typical value where that
+   does not work. See [ADR 6](0006-estimates-from-nearby-roads.md).
 
 Every scored road records which one was used (`speed_source`, `cars_source`).
 
@@ -47,8 +48,8 @@ Within 40 miles of Louisville:
   5 mph on 77%. They match Indiana DOT's own records on 99%, so the copy is faithful. A
   third source, from Purdue University, sides with each about equally where they
   differ. Treat Indiana speed limits as less certain than Kentucky's.
-- They are still better than typical values: on those miles they differ from
-  OpenStreetMap by 4 mph on average, and typical values by 10.
+- They are still better than one fixed value per kind of road: on those miles they
+  differ from OpenStreetMap by 4 mph on average, and fixed values by 10.
 
 ## Not used
 
@@ -64,4 +65,4 @@ Within 40 miles of Louisville:
 ## Limits
 
 Official data covers only Kentucky and Indiana. Elsewhere, scores use OpenStreetMap and
-typical values. HPMS exists for every state, so others could be added the same way.
+estimates. HPMS exists for every state, so others could be added the same way.
