@@ -2,7 +2,8 @@
 
 Sources: Kentucky Transportation Cabinet (KYTC), "All Road Assets" layer, and for
 Indiana the US Department of Transportation's Highway Performance Monitoring System
-(HPMS), which Indiana reports to. See docs/adr/0004-where-road-data-comes-from.md.
+(HPMS), which Indiana reports to. County speed limits come from Kentucky's 911 road
+file. See docs/adr/0004-where-road-data-comes-from.md.
 """
 
 from __future__ import annotations
@@ -31,7 +32,7 @@ VALUES = ["speed_mph", "legal_speed_mph", "cars_per_day", "lanes", "shoulder_ft"
 
 @dataclass(frozen=True)
 class Source:
-    state: str
+    label: str
     url: str
     id_field: str
     fields: dict[str, str]  # source field -> our name
@@ -72,7 +73,7 @@ def _clean_indiana(table: pd.DataFrame) -> None:
 
 
 KENTUCKY = Source(
-    state="Kentucky",
+    label="Kentucky",
     url=(
         "https://kygisserver.ky.gov/arcgis/rest/services/WGS84WM_Services/"
         "Ky_AllRoad_Assets_Flattened_WGS84WM/MapServer/0/query"
@@ -95,7 +96,7 @@ KENTUCKY = Source(
     clean=_clean_kentucky,
 )
 INDIANA = Source(
-    state="Indiana",
+    label="Indiana",
     url=(
         "https://geo.dot.gov/server/rest/services/Hosted/"
         "HPMS_FULL_IN_2024/FeatureServer/0/query"
@@ -121,6 +122,37 @@ INDIANA = Source(
 )
 SOURCES = (KENTUCKY, INDIANA)
 
+# Counties whose limits agree with the state's. Nelson's do not, and the others near
+# Louisville leave the limit empty. Spelled as in the data.
+COUNTIES_WITH_LIMITS = (
+    "JEFFERSON COUNTY",
+    "Henry County",
+    "Spencer County",
+    "Trimble County",
+)
+SLOWEST_STREET_MPH = 10  # lower values mark walkways and private drives
+
+
+def _clean_county_limits(table: pd.DataFrame) -> None:
+    speed = table["speed_mph"]
+    table["speed_mph"] = speed.where(speed >= SLOWEST_STREET_MPH)
+    table[["legal_speed_mph", "cars_per_day", "lanes", "shoulder_ft"]] = np.nan
+
+
+COUNTY_LIMITS = Source(
+    label="Kentucky 911",
+    url=(
+        "https://services3.arcgis.com/ghsX9CKghMvyYjBU/arcgis/rest/services/"
+        "Ky_911_Road_Centerlines_gdb/FeatureServer/2/query"
+    ),
+    id_field="OBJECTID",
+    fields={"St_Name": "name", "SpeedLimit": "speed_mph"},
+    where="County_L IN ({})".format(
+        ", ".join(f"'{county}'" for county in COUNTIES_WITH_LIMITS)
+    ),
+    clean=_clean_county_limits,
+)
+
 # The state has no useful data on these, but they often run beside a road it covers.
 NEVER_MATCHED = CAR_FREE | {"service"}
 
@@ -138,6 +170,13 @@ def download_state_roads(
     tables = [_download_source(source, bounds, cache_dir) for source in SOURCES]
     found = [table for table in tables if not table.empty]
     return pd.concat(found, ignore_index=True) if found else tables[0]
+
+
+def download_county_limits(
+    bounds: tuple[float, float, float, float], cache_dir: Path = Path("cache")
+) -> gpd.GeoDataFrame:
+    """Get local speed limits. Kept apart from state roads, which are more reliable."""
+    return _download_source(COUNTY_LIMITS, bounds, cache_dir)
 
 
 def _download_source(
@@ -177,7 +216,7 @@ def _download_pages(source: Source, params: dict) -> list[dict]:
         page = response.json()
         if "error" in page:  # these servers report errors with status 200
             raise RuntimeError(
-                f"{source.state} road data request failed: {page['error']}"
+                f"{source.label} road data request failed: {page['error']}"
             )
         features += page["features"]
         if not page.get("exceededTransferLimit") or not page["features"]:

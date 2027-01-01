@@ -30,7 +30,11 @@ from calm_score import (
 from graph_rendering import MapStyle, save_road_map, street_lines
 from nearby_roads import estimate_from_nearby, in_built_up_area
 from road_pruning import iter_streets, street_key
-from state_roads import download_state_roads, match_state_roads
+from state_roads import (
+    download_county_limits,
+    download_state_roads,
+    match_state_roads,
+)
 
 METERS_PER_MILE = 1609.344
 # Colors change evenly between these scores. The middle is gold, because gray would be
@@ -38,7 +42,7 @@ METERS_PER_MILE = 1609.344
 # red-green color blindness. Score 0 is not on the scale: it has its own color.
 COLOR_SCALE = ((1, "#d9541e"), (50, "#c4930f"), (75, "#5fa8b8"), (100, "#2166ac"))
 AVOID_COLOR = "#7d0a22"
-RECORDED = {"state", "osm"}  # any other source is an estimate for this road
+RECORDED = {"state", "osm", "county"}  # any other source is an estimate for this road
 SCORE_FIELDS = (
     "calm_score",
     "calm_level",
@@ -79,7 +83,9 @@ def _first_known(*choices: tuple[float | None, str]) -> tuple[float, str]:
     return next((v, source) for v, source in choices if v is not None and pd.notna(v))
 
 
-def _nearby_values(graph: nx.MultiDiGraph, state: pd.DataFrame) -> pd.DataFrame:
+def _nearby_values(
+    graph: nx.MultiDiGraph, state: pd.DataFrame, county_speeds: pd.Series
+) -> pd.DataFrame:
     """Estimate speed and traffic for streets that have neither recorded."""
     streets = [tags for _, _, tags in iter_streets(graph)]
     kinds = np.array([road_kind(tags) for tags in streets], dtype=object)
@@ -88,7 +94,7 @@ def _nearby_values(graph: nx.MultiDiGraph, state: pd.DataFrame) -> pd.DataFrame:
     points = shapely.get_coordinates(middles)
 
     osm_speeds = pd.Series([osm_speed_mph(tags) for tags in streets], dtype=float)
-    speeds = state["speed_mph"].reset_index(drop=True).fillna(osm_speeds).to_numpy()
+    speeds = state["speed_mph"].fillna(osm_speeds).fillna(county_speeds).to_numpy()
     cars = state["cars_per_day"].to_numpy(dtype=float)
     often_recorded = ~np.isin(kinds, [*CAR_FREE, *RARELY_RECORDED])
     # Country lanes are often called residential, and are faster than city streets.
@@ -109,16 +115,26 @@ def _nearby_values(graph: nx.MultiDiGraph, state: pd.DataFrame) -> pd.DataFrame:
     return nearby
 
 
-def score_streets(graph: nx.MultiDiGraph, state: pd.DataFrame) -> None:
+def score_streets(
+    graph: nx.MultiDiGraph,
+    state: pd.DataFrame,
+    county_speeds: pd.Series | None = None,
+) -> None:
     """Add calm_score, calm_level and the values behind them to every road.
 
-    ``state`` has one row per street, from ``match_state_roads``. ``graph`` must be
-    projected, in meters.
+    ``state`` and ``county_speeds`` have one row per street, from
+    ``match_state_roads``. ``graph`` must be projected, in meters.
     """
     results = {}
-    nearby = _nearby_values(graph, state)
-    for (u, v, tags), known, near in zip(
-        iter_streets(graph), state.itertuples(), nearby.itertuples(), strict=True
+    if county_speeds is None:
+        county_speeds = pd.Series(np.nan, index=state.index)
+    nearby = _nearby_values(graph, state, county_speeds)
+    for (u, v, tags), known, county_speed, near in zip(
+        iter_streets(graph),
+        state.itertuples(),
+        county_speeds,
+        nearby.itertuples(),
+        strict=True,
     ):
         kind = road_kind(tags)
         if kind in CAR_FREE:
@@ -129,6 +145,7 @@ def score_streets(graph: nx.MultiDiGraph, state: pd.DataFrame) -> None:
             speed, speed_source = _first_known(
                 (known.speed_mph, "state"),
                 (osm_speed_mph(tags), "osm"),
+                (county_speed, "county"),
                 (known.legal_speed_mph, "legal"),
                 (near.speed_mph, "nearby"),
                 (typical_speed, "typical"),
@@ -201,8 +218,12 @@ def main() -> None:
     if state.empty:
         print("No official road data here (only Kentucky and Indiana are covered).")
     projected = ox.project_graph(graph)
-    matched = match_state_roads(projected, state)
-    score_streets(projected, matched)
+    county = download_county_limits(tuple(bounds))
+    score_streets(
+        projected,
+        match_state_roads(projected, state),
+        match_state_roads(projected, county)["speed_mph"],
+    )
     copy_scores(projected, graph)
     print_summary(graph)
 

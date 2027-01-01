@@ -122,7 +122,7 @@ python prune_dead_end_roads.py output/austin_map.graphml
 
 ### score_roads.py
 
-Scores how calm each road is for cycling, from 0 (avoid) to 100, using official road data for Kentucky and Indiana: speed limits, traffic counts, lanes and shoulders. Missing values are estimated from nearby roads of the same kind. [ADR 4](docs/adr/0004-where-road-data-comes-from.md) explains the sources and [ADR 6](docs/adr/0006-estimates-from-nearby-roads.md) the estimates. [ADR 5](docs/adr/0005-calm-score.md) explains the score.
+Scores how calm each road is for cycling, from 0 (avoid) to 100, using official road data for Kentucky and Indiana: speed limits, traffic counts, lanes and shoulders. Four counties around Louisville also have local speed limits from Kentucky's 911 road file. Missing values are estimated from nearby roads of the same kind. [ADR 4](docs/adr/0004-where-road-data-comes-from.md) explains the sources and [ADR 6](docs/adr/0006-estimates-from-nearby-roads.md) the estimates. [ADR 5](docs/adr/0005-calm-score.md) explains the score.
 
 **Usage:**
 
