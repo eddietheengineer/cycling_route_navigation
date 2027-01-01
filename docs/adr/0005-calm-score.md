@@ -6,21 +6,25 @@ Status: accepted (2026-12-31)
 
 Each road starts at 100 and loses points. Car-free paths stay at 100.
 
+Points change evenly between the values below, and stay flat outside them. For
+example, 750 cars a day loses 2.5. Small differences in traffic therefore make small
+differences in the score.
+
 | Speed limit | Points lost |
 |---|---|
-| up to 25 mph | 0 |
-| up to 30 mph | 10 |
-| up to 35 mph | 20 |
-| up to 40 mph | 35 |
-| above 40 mph | 50 |
+| 25 mph or less | 0 |
+| 30 mph | 10 |
+| 35 mph | 20 |
+| 40 mph | 35 |
+| 45 mph or more | 50 |
 
 | Cars per day | Points lost |
 |---|---|
-| up to 1,000 | 0 |
-| up to 2,500 | 10 |
-| up to 4,000 | 20 |
-| up to 10,000 | 40 |
-| above 10,000 | 55 |
+| 500 or fewer | 0 |
+| 1,000 | 5 |
+| 2,500 | 15 |
+| 4,000 | 30 |
+| 10,000 or more | 55 |
 
 - Four or more lanes: lose 15 more.
 - Bike lane in each direction, or a paved shoulder of at least 4 ft: lose half as much.
@@ -30,8 +34,8 @@ Each road starts at 100 and loses points. Car-free paths stay at 100.
 | Cars per day, counted, at 45 mph or more | Result |
 |---|---|
 | up to 500 | no extra loss, so at most 50, the lowest "okay" |
-| up to 1,000 | lose 20 more, so at most 30, "busy" |
-| above 1,000, or no count | 0, "avoid" |
+| 500 to about 950 | falls evenly from 50 to 0 |
+| above that, or no count | 0, "avoid" |
 
 The exception exists because most Kentucky country roads have a 55 mph limit. Scoring
 them all 0 hid the difference between a lane with 200 cars a day and a highway. An
@@ -44,6 +48,11 @@ assumed traffic value never counts, because it could make a dangerous road look 
 | Busy | 1-49 |
 | Avoid | 0 |
 
+The levels are names for parts of the scale. Maps color roads by score, from blue
+through gold to orange, so roads on either side of a level boundary look alike. Only
+"avoid" has a separate color, dark red, because it is a warning and not just a low
+score.
+
 Roads are scored, not removed. Taking out busy roads could cut calm areas off from
 each other, and a route may need a short stretch of one.
 
@@ -51,6 +60,8 @@ each other, and a route may need a short stretch of one.
 
 - The points are a starting judgment, not fitted to data. Adjust them after comparing
   the map with roads you know.
+- Most roads have typical values, not real ones, so they share a few scores. The
+  smooth scale does not make those scores more exact.
 - Most local streets have no traffic count and are assumed quiet, so a busy
   cut-through street can look calm.
 - A quiet fast road can still have fast passes, poor sight lines and no shoulder.

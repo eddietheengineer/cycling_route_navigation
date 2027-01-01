@@ -34,9 +34,18 @@ class CalmScore(unittest.TestCase):
 
     def test_fast_road_without_space_for_bikes_depends_on_counted_cars(self):
         self.assertEqual(level("tertiary", 55, 500, counted=True), "okay")
-        self.assertEqual(level("tertiary", 55, 501, counted=True), "busy")
-        self.assertEqual(level("tertiary", 55, 1000, counted=True), "busy")
-        self.assertEqual(level("tertiary", 55, 1001, counted=True), "avoid")
+        self.assertEqual(level("tertiary", 55, 750, counted=True), "busy")
+        self.assertEqual(level("tertiary", 55, 1000, counted=True), "avoid")
+        self.assertEqual(level("tertiary", 55, 20000, counted=True), "avoid")
+
+    def test_a_few_more_cars_never_change_the_score_much(self):
+        for mph in (25, 35, 40, 55):
+            scores = [
+                calm_score(Road("tertiary", mph, cars, 2, False, True))
+                for cars in range(0, 20000, 10)
+            ]
+            steps = [a - b for a, b in zip(scores, scores[1:])]
+            self.assertLessEqual(max(steps), 2)
 
     def test_fast_road_is_avoided_if_its_traffic_is_only_assumed(self):
         self.assertEqual(level("tertiary", 45, 300), "avoid")

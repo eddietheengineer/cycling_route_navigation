@@ -14,16 +14,23 @@ import numpy as np
 import osmnx as ox
 import shapely
 
-from calm_score import CAR_FREE, LEVELS, road_kind
+from calm_score import CAR_FREE, road_kind
 from graph_rendering import street_lines
 from road_pruning import iter_streets
-from score_roads import COLORS, LABELS
+from score_roads import AVOID_COLOR, COLOR_SCALE, score_color
 
 TEMPLATE = Path(__file__).with_name("web_map.html")
 # Coordinates are stored as whole steps of this many degrees (about 1 m).
 STEP_DEG = 1e-5
 SIMPLIFY_DEG = 2e-5
 LOCAL = {"residential", "living_street"}
+# Level, label, and the scores to show in the legend from left to right.
+LEGEND = (
+    ("calm", "Calm (85-100)", (85, 100)),
+    ("okay", "Okay (50-84)", (50, 75, 84)),
+    ("busy", "Busy (1-49)", (1, 49)),
+    ("avoid", "Avoid (0)", (0, 0)),
+)
 
 
 def parse_args() -> argparse.Namespace:
@@ -86,10 +93,15 @@ def web_map_data(graph: nx.MultiDiGraph) -> dict:
 
 def web_page(data: dict) -> str:
     packed = gzip.compress(json.dumps(data, separators=(",", ":")).encode())
-    levels = [[level, LABELS[level], COLORS[level]] for level in LEVELS]
+    levels = [
+        [level, label, [score_color(score) for score in scores]]
+        for level, label, scores in LEGEND
+    ]
     return (
         TEMPLATE.read_text(encoding="utf-8")
         .replace("__LEVELS__", json.dumps(levels))
+        .replace("__SCALE__", json.dumps(COLOR_SCALE))
+        .replace("__AVOID__", json.dumps(AVOID_COLOR))
         .replace("__DATA__", base64.b64encode(packed).decode())
     )
 

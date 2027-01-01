@@ -5,9 +5,10 @@ The rule and its limits are explained in docs/adr/0005-calm-score.md.
 
 from __future__ import annotations
 
-from bisect import bisect_left
 from dataclasses import dataclass
 import re
+
+import numpy as np
 
 CAR_FREE = {"cycleway", "path", "track", "footway", "pedestrian", "bridleway"}
 
@@ -26,14 +27,14 @@ TYPICAL = {
 }
 _BUSYNESS = {kind: rank for rank, kind in enumerate(TYPICAL)}
 
-# Points lost up to and including each limit; the last value is for anything above.
-SPEED_LIMITS, SPEED_POINTS = (25, 30, 35, 40), (0, 10, 20, 35, 50)
-CARS_LIMITS, CARS_POINTS = (1000, 2500, 4000, 10000), (0, 10, 20, 40, 55)
+# (value, points lost). Points change evenly between these and stay flat outside.
+SPEED_POINTS = ((25, 0), (30, 10), (35, 20), (40, 35), (45, 50))
+CARS_POINTS = ((500, 0), (1000, 5), (2500, 15), (4000, 30), (10000, 55))
 MANY_LANES, MANY_LANES_POINTS = 4, 15
 FAST_MPH = 45
-# Extra points lost on fast roads without space for bikes. Above the last limit, or
-# without a real traffic count, the score is 0.
-FAST_CARS_LIMITS, FAST_CARS_POINTS = (500, 1000), (0, 20)
+# Extra points lost to traffic on fast roads without space for bikes. Without a real
+# traffic count, the score is 0.
+FAST_CARS_POINTS = ((500, 0), (1000, 50))
 RIDEABLE_SHOULDER_FT = 4
 
 LEVELS = ("calm", "okay", "busy", "avoid")
@@ -49,15 +50,19 @@ class Road:
     cars_counted: bool = False  # False if cars_per_day is a typical value
 
 
+def _points(value: float, scale: tuple[tuple[float, float], ...]) -> float:
+    return float(np.interp(value, *zip(*scale)))
+
+
 def calm_score(road: Road) -> int:
     if road.kind in CAR_FREE:
         return 100
-    lost = SPEED_POINTS[bisect_left(SPEED_LIMITS, road.speed_mph)]
+    lost = _points(road.speed_mph, SPEED_POINTS)
     if road.speed_mph >= FAST_MPH and not road.own_space:
-        if not road.cars_counted or road.cars_per_day > FAST_CARS_LIMITS[-1]:
+        if not road.cars_counted:
             return 0
-        lost += FAST_CARS_POINTS[bisect_left(FAST_CARS_LIMITS, road.cars_per_day)]
-    lost += CARS_POINTS[bisect_left(CARS_LIMITS, road.cars_per_day)]
+        lost += _points(road.cars_per_day, FAST_CARS_POINTS)
+    lost += _points(road.cars_per_day, CARS_POINTS)
     if road.lanes is not None and road.lanes >= MANY_LANES:
         lost += MANY_LANES_POINTS
     if road.own_space:

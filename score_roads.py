@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from functools import cache
 from pathlib import Path
 
 import networkx as nx
+import numpy as np
 import osmnx as ox
 import pandas as pd
 
@@ -28,8 +30,11 @@ from road_pruning import iter_streets, street_key
 from state_roads import download_state_roads, match_state_roads
 
 METERS_PER_MILE = 1609.344
-# Blue to red stays readable with red-green color blindness.
-COLORS = {"calm": "#2166ac", "okay": "#67a9cf", "busy": "#ef8a62", "avoid": "#b2182b"}
+# Colors change evenly between these scores. The middle is gold, because gray would be
+# lost among the background map's own roads. Blue to orange stays readable with
+# red-green color blindness. Score 0 is not on the scale: it has its own color.
+COLOR_SCALE = ((1, "#d9541e"), (50, "#c4930f"), (75, "#5fa8b8"), (100, "#2166ac"))
+AVOID_COLOR = "#7d0a22"
 SCORE_FIELDS = (
     "calm_score",
     "calm_level",
@@ -39,12 +44,7 @@ SCORE_FIELDS = (
     "cars_source",
     "own_space",
 )
-LABELS = {
-    "calm": "Calm (85-100)",
-    "okay": "Okay (50-84)",
-    "busy": "Busy (1-49)",
-    "avoid": "Avoid (0)",
-}
+MAP_LEGEND = {100: "100 (calmest)", 75: "75", 50: "50", 25: "25", 1: "1", 0: "0 (avoid)"}
 
 
 def parse_args() -> argparse.Namespace:
@@ -59,6 +59,16 @@ def parse_args() -> argparse.Namespace:
         help="Road graph (.graphml) written by prune_dead_end_roads.py.",
     )
     return parser.parse_args()
+
+
+@cache
+def score_color(score: int) -> str:
+    if score == 0:
+        return AVOID_COLOR
+    scores = [at for at, _ in COLOR_SCALE]
+    channels = zip(*(bytes.fromhex(color[1:]) for _, color in COLOR_SCALE))
+    mixed = [round(float(np.interp(score, scores, values))) for values in channels]
+    return "#" + bytes(mixed).hex()
 
 
 def _first_known(*choices: tuple[float | None, str]) -> tuple[float, str]:
@@ -160,18 +170,18 @@ def main() -> None:
     map_path = input_path.with_name(f"{stem}_calm.png")
     ox.save_graphml(graph, graph_path)
 
-    edges_at: dict[str, list] = {level: [] for level in LEVELS}
-    for u, v, key, level in projected.edges(keys=True, data="calm_level"):
-        edges_at[level].append((u, v, key))
+    edges_at: dict[int, list] = {}
+    for u, v, key, score in projected.edges(keys=True, data="calm_score"):
+        edges_at.setdefault(score, []).append((u, v, key))
     save_road_map(
         map_path,
         [
-            (projected.edge_subgraph(edges_at[level]), COLORS[level])
-            for level in LEVELS
+            (projected.edge_subgraph(edges_at[score]), score_color(score))
+            for score in sorted(edges_at, reverse=True)
         ],
         extent=projected,
         style=style,
-        legend={LABELS[level]: COLORS[level] for level in LEVELS},
+        legend={label: score_color(score) for score, label in MAP_LEGEND.items()},
     )
     print(f"Saved {graph_path}\nSaved {map_path}")
 

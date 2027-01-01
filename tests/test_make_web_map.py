@@ -16,6 +16,7 @@ from shapely.geometry import LineString
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from make_web_map import web_map_data, web_page
+from score_roads import score_color
 
 STREET = {
     "highway": "residential",
@@ -54,7 +55,13 @@ class WebMap(unittest.TestCase):
         packed = re.search(r'type="text/plain">([^<]+)</script>', page)[1]
         self.assertEqual(json.loads(gzip.decompress(base64.b64decode(packed))), data)
         self.assertNotIn("First St", page)
-        self.assertNotIn("__LEVELS__", page)
+        self.assertIsNone(re.search(r"__[A-Z]+__", page))
+
+    def test_avoid_has_its_own_color_and_the_rest_change_gradually(self):
+        colors = [bytes.fromhex(score_color(score)[1:]) for score in range(101)]
+        steps = [max(abs(x - y) for x, y in zip(a, b)) for a, b in zip(colors, colors[1:])]
+        self.assertGreater(steps[0], 60)
+        self.assertLessEqual(max(steps[1:]), 8)
 
 
 if __name__ == "__main__":

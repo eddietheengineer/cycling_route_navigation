@@ -14,7 +14,7 @@
   #legend { position: absolute; left: 12px; top: 12px; background: #fff; padding: 10px 14px;
     border-radius: 6px; box-shadow: 0 1px 4px #0004; }
   #legend label { display: flex; align-items: center; gap: 8px; cursor: pointer; padding: 2px 0; }
-  #legend i { width: 24px; height: 4px; border-radius: 2px; }
+  #legend i { width: 40px; height: 6px; border-radius: 3px; }
   #hint { margin: 6px 0 0; color: #555; font-size: 12px; max-width: 190px; }
   .maplibregl-popup-content { padding: 12px 28px 12px 14px; }
   .maplibregl-popup-content h2 { font-size: 15px; margin: 0 0 4px; }
@@ -26,8 +26,8 @@
 <div id="legend"><div id="levels"></div><p id="hint">Loading roads…</p></div>
 <script id="data" type="text/plain">__DATA__</script>
 <script>
-const LEVELS = __LEVELS__;
-const SERVICE_COLOR = "#a8a8a8";
+const LEVELS = __LEVELS__, SCALE = __SCALE__, AVOID_COLOR = __AVOID__;
+const SERVICE_COLOR = "#b5b5b5";
 // How far in you have to zoom before each group of roads is drawn.
 const GROUPS = { service: 14, local: 11, main: 0, path: 0 };
 const SOURCES = { state: "Kentucky state data", osm: "OpenStreetMap" };
@@ -45,7 +45,7 @@ function toFeature(road, id, step) {
     x += line[i]; y += line[i + 1];
     points.push([+(x * step).toFixed(5), +(y * step).toFixed(5)]);
   }
-  return { type: "Feature", properties: { id, group: road[3], level: road[5] },
+  return { type: "Feature", properties: { id, group: road[3], score: road[4], level: road[5] },
     geometry: { type: "LineString", coordinates: points } };
 }
 
@@ -80,10 +80,10 @@ async function start() {
   const layers = Object.keys(GROUPS);
   const filter = group => ["all", ["==", ["get", "group"], group],
     ["in", ["get", "level"], ["literal", [...shown]]]];
-  for (const [level, label, color] of LEVELS) {
+  for (const [level, label, colors] of LEVELS) {
     const row = document.createElement("label"), check = document.createElement("input");
     const swatch = document.createElement("i");
-    check.type = "checkbox"; check.checked = true; swatch.style.background = color;
+    check.type = "checkbox"; check.checked = true; swatch.style.background = `linear-gradient(to right, ${colors})`;
     check.onchange = () => {
       check.checked ? shown.add(level) : shown.delete(level);
       for (const group of layers) if (map.getLayer(group)) map.setFilter(group, filter(group));
@@ -103,12 +103,12 @@ async function start() {
     map.addSource("roads", { type: "geojson", tolerance: 0.1, maxzoom: 14,
       data: { type: "FeatureCollection", features: data.roads.map((r, i) => toFeature(r, i, data.step)) } });
     const labels = map.getStyle().layers.find(layer => layer.type === "symbol")?.id;
-    const color = ["match", ["get", "level"], ...LEVELS.flatMap(([level, , c]) => [level, c]), "#000"];
-    const rank = ["match", ["get", "level"], ...LEVELS.flatMap(([level], i) => [level, i]), 0];
+    const score = ["get", "score"];
+    const color = ["case", ["==", score, 0], AVOID_COLOR, ["interpolate", ["linear"], score, ...SCALE.flat()]];
     for (const group of layers) {
       map.addLayer({
         id: group, type: "line", source: "roads", minzoom: GROUPS[group], filter: filter(group),
-        layout: { "line-cap": "round", "line-join": "round", "line-sort-key": rank },
+        layout: { "line-cap": "round", "line-join": "round", "line-sort-key": ["-", 0, score] },
         paint: {
           "line-color": group === "service" ? SERVICE_COLOR : color,
           "line-width": ["interpolate", ["linear"], ["zoom"], 8, 1, 12, group === "local" ? 1.3 : 2.2,
