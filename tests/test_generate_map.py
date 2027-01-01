@@ -8,12 +8,22 @@ import unittest
 from unittest import mock
 
 import networkx as nx
+import osmnx as ox
 from shapely.geometry import LineString, box
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from generate_map import download_roads
+from generate_map import METERS_PER_MILE, circle_around, download_roads
 from road_pruning import BEYOND_BOUNDARY
+
+
+class CircleAround(unittest.TestCase):
+    def test_reaches_the_same_distance_in_every_direction(self):
+        lat, lon = 38.25, -85.76
+        circle = circle_around(lat, lon, 40)
+        for x, y in circle.exterior.coords:
+            miles = ox.distance.great_circle(lat, lon, y, x) / METERS_PER_MILE
+            self.assertAlmostEqual(miles, 40, delta=0.2)
 
 
 class DownloadRoads(unittest.TestCase):

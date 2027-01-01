@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Calm roads for cycling</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.2/dist/maplibre-gl.css"
+  integrity="sha384-uTttxo/aOKbdE5RlD/SPzSDoDmNvGlUYPjONi2MN/b7c9HPSvW07OIuyP7uL6jxK" crossorigin="anonymous">
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.2/dist/maplibre-gl.js"
+  integrity="sha384-X6kbdejl82fAIaiA17OIV7LfhWyT6rQvwuUjE6h1+vcrMM+DMjVkzy6lgHDrNksF" crossorigin="anonymous"></script>
+<style>
+  html, body, #map { height: 100%; margin: 0; }
+  body, .maplibregl-map { font: 14px/1.45 system-ui, sans-serif; color: #222; }
+  #legend { position: absolute; left: 12px; top: 12px; background: #fff; padding: 10px 14px;
+    border-radius: 6px; box-shadow: 0 1px 4px #0004; }
+  #legend label { display: flex; align-items: center; gap: 8px; cursor: pointer; padding: 2px 0; }
+  #legend i { width: 24px; height: 4px; border-radius: 2px; }
+  #hint { margin: 6px 0 0; color: #555; font-size: 12px; max-width: 190px; }
+  .maplibregl-popup-content { padding: 12px 28px 12px 14px; }
+  .maplibregl-popup-content h2 { font-size: 15px; margin: 0 0 4px; }
+  .maplibregl-popup-content p { margin: 0; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="legend"><div id="levels"></div><p id="hint">Loading roads…</p></div>
+<script id="data" type="text/plain">__DATA__</script>
+<script>
+const LEVELS = __LEVELS__;
+const SERVICE_COLOR = "#a8a8a8";
+// How far in you have to zoom before each group of roads is drawn.
+const GROUPS = { service: 14, local: 11, main: 0, path: 0 };
+const SOURCES = { state: "Kentucky state data", osm: "OpenStreetMap" };
+const hint = document.getElementById("hint");
+
+async function loadRoads() {
+  const packed = Uint8Array.from(atob(document.getElementById("data").textContent), c => c.charCodeAt(0));
+  const stream = new Blob([packed]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream).json();
+}
+
+function toFeature(road, id, step) {
+  const [line] = road, points = [];
+  for (let i = 0, x = 0, y = 0; i < line.length; i += 2) {
+    x += line[i]; y += line[i + 1];
+    points.push([+(x * step).toFixed(5), +(y * step).toFixed(5)]);
+  }
+  return { type: "Feature", properties: { id, group: road[3], level: road[5] },
+    geometry: { type: "LineString", coordinates: points } };
+}
+
+function describe(road) {
+  const [, name, kind, group, score, level, speed, speedSource, cars, carsSource, ownSpace] = road;
+  const source = key => SOURCES[key] ?? "assumed from the kind of road";
+  const box = document.createElement("div");
+  const add = (tag, text) => box.appendChild(document.createElement(tag)).textContent = text;
+  add("h2", name || "Unnamed road");
+  add("p", `Calm score: ${score} (${level})`);
+  add("p", `Kind: ${kind.replace("_", " ")}`);
+  if (speed !== undefined && group !== "service") {
+    add("p", `Speed limit: ${speed} mph (${source(speedSource)})`);
+    add("p", `Cars per day: ${cars.toLocaleString()} (${source(carsSource)})`);
+    add("p", `Bike lane or wide shoulder: ${ownSpace ? "yes" : "none known"}`);
+  }
+  return box;
+}
+
+async function start() {
+  const data = await loadRoads();
+  const map = new maplibregl.Map({
+    container: "map", style: "https://tiles.openfreemap.org/styles/positron",
+    bounds: data.bounds, fitBoundsOptions: { padding: 20 }, maxPitch: 0, dragRotate: false,
+    attributionControl: { customAttribution: "Road data: Kentucky Transportation Cabinet" },
+  });
+  map.touchZoomRotate.disableRotation();
+  map.addControl(new maplibregl.NavigationControl({ showCompass: false }));
+  map.addControl(new maplibregl.ScaleControl({ unit: "imperial" }));
+
+  const shown = new Set(LEVELS.map(([level]) => level));
+  const layers = Object.keys(GROUPS);
+  const filter = group => ["all", ["==", ["get", "group"], group],
+    ["in", ["get", "level"], ["literal", [...shown]]]];
+  for (const [level, label, color] of LEVELS) {
+    const row = document.createElement("label"), check = document.createElement("input");
+    const swatch = document.createElement("i");
+    check.type = "checkbox"; check.checked = true; swatch.style.background = color;
+    check.onchange = () => {
+      check.checked ? shown.add(level) : shown.delete(level);
+      for (const group of layers) if (map.getLayer(group)) map.setFilter(group, filter(group));
+    };
+    row.append(check, swatch, label);
+    document.getElementById("levels").append(row);
+  }
+
+  const showHint = () => {
+    const zoom = map.getZoom();
+    hint.textContent = zoom < GROUPS.local ? "Zoom in to see neighborhood streets."
+      : zoom < GROUPS.service ? "Zoom in to see driveways and parking aisles (gray)."
+      : "Click a road for details.";
+  };
+
+  map.on("load", () => {
+    map.addSource("roads", { type: "geojson", tolerance: 0.1, maxzoom: 14,
+      data: { type: "FeatureCollection", features: data.roads.map((r, i) => toFeature(r, i, data.step)) } });
+    const labels = map.getStyle().layers.find(layer => layer.type === "symbol")?.id;
+    const color = ["match", ["get", "level"], ...LEVELS.flatMap(([level, , c]) => [level, c]), "#000"];
+    const rank = ["match", ["get", "level"], ...LEVELS.flatMap(([level], i) => [level, i]), 0];
+    for (const group of layers) {
+      map.addLayer({
+        id: group, type: "line", source: "roads", minzoom: GROUPS[group], filter: filter(group),
+        layout: { "line-cap": "round", "line-join": "round", "line-sort-key": rank },
+        paint: {
+          "line-color": group === "service" ? SERVICE_COLOR : color,
+          "line-width": ["interpolate", ["linear"], ["zoom"], 8, 1, 12, group === "local" ? 1.3 : 2.2,
+            16, group === "service" ? 2 : 5],
+        },
+      }, labels);
+    }
+    map.on("zoom", showHint);
+    showHint();
+  });
+
+  const near = ({ x, y }) => map.queryRenderedFeatures([[x - 5, y - 5], [x + 5, y + 5]],
+    { layers: layers.filter(group => map.getLayer(group)) });
+  map.on("click", event => {
+    const [road] = near(event.point);
+    if (road) new maplibregl.Popup({ maxWidth: "320px" }).setLngLat(event.lngLat)
+      .setDOMContent(describe(data.roads[road.properties.id])).addTo(map);
+  });
+  map.on("mousemove", event => {
+    map.getCanvas().style.cursor = near(event.point).length ? "pointer" : "";
+  });
+}
+
+start().catch(error => {
+  console.error(error);
+  hint.textContent = "The map could not load. It needs an internet connection and a current browser.";
+});
+</script>
+</body>
+</html>
