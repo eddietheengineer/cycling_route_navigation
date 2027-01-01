@@ -20,10 +20,13 @@ Use the first of these that has a value:
    - Indiana: the federal Highway Performance Monitoring System (HPMS), 2024, which
      the Indiana Department of Transportation reports to.
 2. **OpenStreetMap**, for speed limits, lanes and bike lanes.
-3. **The legal limit**, 55 mph, for Indiana country roads that officially have no posted
-   limit and do have a traffic count. Uncounted ones get a typical value instead:
-   most are small county lanes, and 55 mph would mark them all "avoid".
-4. **A typical value** for the kind of road, for speed and traffic.
+3. **Kentucky's 911 road file**, for speed limits in Jefferson, Henry, Spencer and
+   Trimble counties. It covers most local streets there, and is free to use (CC0).
+4. **The legal limit**, 55 mph, for Indiana country roads that officially have no posted
+   limit and do have a traffic count. Uncounted ones get an estimate instead: most
+   are small county lanes, where few people drive that fast.
+5. **An estimate from nearby roads** of the same kind, or a typical value where that
+   does not work. See [ADR 6](0006-estimates-from-nearby-roads.md).
 
 Every scored road records which one was used (`speed_source`, `cars_source`).
 
@@ -47,8 +50,25 @@ Within 40 miles of Louisville:
   5 mph on 77%. They match Indiana DOT's own records on 99%, so the copy is faithful. A
   third source, from Purdue University, sides with each about equally where they
   differ. Treat Indiana speed limits as less certain than Kentucky's.
-- They are still better than typical values: on those miles they differ from
-  OpenStreetMap by 4 mph on average, and typical values by 10.
+- They are still better than one fixed value per kind of road: on those miles they
+  differ from OpenStreetMap by 4 mph on average, and fixed values by 10.
+
+## How good the 911 speed limits are
+
+Each county fills in its own part of the file, so each was compared with the state's
+limits, by miles within 40 miles of Louisville:
+
+| County | Same as the state | Used |
+|---|---|---|
+| Trimble | 98% | yes |
+| Spencer | 95% | yes |
+| Jefferson | 93% | yes |
+| Henry | 86% | yes |
+| Nelson | 45% | no |
+
+The other counties here leave the limit empty. In Jefferson County, nearly all local
+streets are listed as 25 mph, so those may be defaults and not signs. On residential
+streets there, they still agree with OpenStreetMap on 95% of 196 miles.
 
 ## Not used
 
@@ -64,4 +84,4 @@ Within 40 miles of Louisville:
 ## Limits
 
 Official data covers only Kentucky and Indiana. Elsewhere, scores use OpenStreetMap and
-typical values. HPMS exists for every state, so others could be added the same way.
+estimates. HPMS exists for every state, so others could be added the same way.

@@ -12,7 +12,8 @@ import numpy as np
 
 CAR_FREE = {"cycleway", "path", "track", "footway", "pedestrian", "bridleway"}
 
-# Typical (mph, cars per day), used only when a road has no real value.
+# Typical (mph, cars per day), used only when a road has no real value and there are
+# not enough recorded roads nearby to estimate one.
 # Ordered from calmest to busiest.
 TYPICAL = {
     "living_street": (15, 200),
@@ -25,16 +26,21 @@ TYPICAL = {
     "trunk": (50, 33000),
     "motorway": (65, 60000),
 }
+# Streets where the typical values are used even if similar roads nearby are recorded.
+# Mostly the busier ones are recorded, so they would make the others look too busy.
+RARELY_RECORDED = {"living_street", "service", "residential"}
 _BUSYNESS = {kind: rank for rank, kind in enumerate(TYPICAL)}
 
 # (value, points lost). Points change evenly between these and stay flat outside.
 SPEED_POINTS = ((25, 0), (30, 10), (35, 20), (40, 35), (45, 50))
+# Speed matters less when few cars pass: (cars per day, share of SPEED_POINTS lost).
+SPEED_SHARE = ((100, 0.4), (1000, 1.0))
 CARS_POINTS = ((500, 0), (1000, 5), (2500, 15), (4000, 30), (10000, 55))
 MANY_LANES, MANY_LANES_POINTS = 4, 15
 FAST_MPH = 45
-# Extra points lost to traffic on fast roads without space for bikes. Without a real
-# traffic count, the score is 0.
-FAST_CARS_POINTS = ((500, 0), (1000, 50))
+# Extra points lost to traffic on fast roads without space for bikes. If the traffic is
+# not known well enough, the score is 0.
+FAST_CARS_POINTS = ((1000, 0), (2000, 50))
 RIDEABLE_SHOULDER_FT = 4
 
 LEVELS = ("calm", "okay", "busy", "avoid")
@@ -47,7 +53,7 @@ class Road:
     cars_per_day: float
     lanes: float | None = None
     own_space: bool = False  # bike lane, or a shoulder wide enough to ride on
-    cars_counted: bool = False  # False if cars_per_day is a typical value
+    cars_known: bool = False  # True if counted, or estimated from real counts
 
 
 def _points(value: float, scale: tuple[tuple[float, float], ...]) -> float:
@@ -58,8 +64,9 @@ def calm_score(road: Road) -> int:
     if road.kind in CAR_FREE:
         return 100
     lost = _points(road.speed_mph, SPEED_POINTS)
+    lost *= _points(road.cars_per_day, SPEED_SHARE)
     if road.speed_mph >= FAST_MPH and not road.own_space:
-        if not road.cars_counted:
+        if not road.cars_known:
             return 0
         lost += _points(road.cars_per_day, FAST_CARS_POINTS)
     lost += _points(road.cars_per_day, CARS_POINTS)

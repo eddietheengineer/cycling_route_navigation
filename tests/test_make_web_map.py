@@ -45,9 +45,24 @@ class WebMap(unittest.TestCase):
     def test_each_street_is_included_once_in_the_right_place(self):
         street, path = web_map_data(small_graph())["roads"]
         self.assertEqual(street[0], [-8570000, 3820000, 0, 1000, 1000, 0])
-        self.assertEqual(street[2:6], ["residential", "local", 100, "calm"])
+        self.assertEqual(street[2:6], ["residential", "local", 100, "unknown"])
         self.assertEqual(street[6:], [25, "typical", 500, "typical", False])
         self.assertEqual(path[2:], ["cycleway", "path", 100, "calm"])
+
+    def test_roads_without_a_recorded_speed_limit_are_gray(self):
+        def level(speed_source, cars_source):
+            graph = small_graph()
+            for _, _, tags in graph.edges(1, data=True):
+                tags.update(speed_source=speed_source, cars_source=cars_source)
+            street, path = web_map_data(graph)["roads"]
+            self.assertEqual(path[5], "calm")  # no cars, so it needs no speed limit
+            return street[5]
+
+        for speed_source in ("state", "osm", "county"):
+            self.assertEqual(level(speed_source, "typical"), "calm")
+        for speed_source in ("legal", "nearby", "typical"):
+            self.assertEqual(level(speed_source, "state"), "unknown")
+        self.assertIn("Speed limit unknown", web_page(web_map_data(small_graph())))
 
     def test_page_contains_the_data_and_no_road_name_can_break_it(self):
         data = web_map_data(small_graph())

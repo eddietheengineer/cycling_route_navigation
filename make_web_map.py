@@ -17,13 +17,14 @@ import shapely
 from calm_score import CAR_FREE, road_kind
 from graph_rendering import street_lines
 from road_pruning import iter_streets
-from score_roads import AVOID_COLOR, COLOR_SCALE, score_color
+from score_roads import AVOID_COLOR, COLOR_SCALE, RECORDED, score_color
 
 TEMPLATE = Path(__file__).with_name("web_map.html")
 # Coordinates are stored as whole steps of this many degrees (about 1 m).
 STEP_DEG = 1e-5
 SIMPLIFY_DEG = 2e-5
 LOCAL = {"residential", "living_street"}
+GRAY = "#b5b5b5"
 # Level, label, and the scores to show in the legend from left to right.
 LEGEND = (
     ("calm", "Calm (85-100)", (85, 100)),
@@ -56,11 +57,17 @@ def road_group(kind: str) -> str:
     return "local" if kind in LOCAL else "main"
 
 
+def speed_is_unknown(tags: dict) -> bool:
+    """True if the speed limit is an estimate. Car-free paths do not need one."""
+    return "speed_mph" in tags and tags["speed_source"] not in RECORDED
+
+
 def web_map_data(graph: nx.MultiDiGraph) -> dict:
     """Return the streets of an unprojected scored graph in a compact form.
 
     Each road is [line, name, kind, group, score, level, speed, speed source, cars,
-    cars source, own space]. A line is x, y, then the steps to each next point.
+    cars source, own space]. A line is x, y, then the steps to each next point. The
+    level is "unknown" if the speed limit is not recorded; the page draws those gray.
     """
     shapes = [shapely.LineString(points) for points in street_lines(graph)]
     lines = shapely.simplify(np.array(shapes, dtype=object), SIMPLIFY_DEG)
@@ -76,7 +83,7 @@ def web_map_data(graph: nx.MultiDiGraph) -> dict:
             kind,
             road_group(kind),
             int(tags["calm_score"]),
-            tags["calm_level"],
+            "unknown" if speed_is_unknown(tags) else tags["calm_level"],
         ]
         if "speed_mph" in tags:
             road += [
@@ -97,11 +104,14 @@ def web_page(data: dict) -> str:
         [level, label, [score_color(score) for score in scores]]
         for level, label, scores in LEGEND
     ]
+    if any(road[5] == "unknown" for road in data["roads"]):
+        levels.append(["unknown", "Speed limit unknown", [GRAY, GRAY]])
     return (
         TEMPLATE.read_text(encoding="utf-8")
         .replace("__LEVELS__", json.dumps(levels))
         .replace("__SCALE__", json.dumps(COLOR_SCALE))
         .replace("__AVOID__", json.dumps(AVOID_COLOR))
+        .replace("__GRAY__", json.dumps(GRAY))
         .replace("__DATA__", base64.b64encode(packed).decode())
     )
 

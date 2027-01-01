@@ -19,6 +19,7 @@ from score_roads import copy_scores, score_streets
 from state_roads import (
     INDIANA,
     KENTUCKY,
+    download_county_limits,
     download_state_roads,
     match_state_roads,
     normalize_name,
@@ -133,6 +134,52 @@ class Scoring(unittest.TestCase):
             edge = graph.edges[1, 2, 0]
             self.assertEqual((edge["speed_mph"], edge["speed_source"]), expected)
 
+    def test_missing_values_come_from_nearby_roads_of_the_same_kind(self):
+        def road(y, kind, name=None):
+            tags = {"highway": kind, **({"name": name} if name else {})}
+            return (y, y + 1, [(0, y), (500, y)], tags)
+
+        counted = [road(100 * i, "tertiary", "Counted Rd") for i in range(5)]
+        graph = road_graph(*counted, road(900, "tertiary"), road(1000, "residential"))
+        state = state_roads(
+            *(([(0, 100 * i), (500, 100 * i)], "COUNTED RD", 45 + i) for i in range(5))
+        )
+        score_streets(graph, match_state_roads(graph, state))
+        edge, street = graph.edges[900, 901, 0], graph.edges[1000, 1001, 0]
+        self.assertEqual((edge["speed_mph"], edge["speed_source"]), (47, "nearby"))
+        self.assertEqual((edge["cars_per_day"], edge["cars_source"]), (4700, "nearby"))
+        self.assertEqual((street["speed_mph"], street["cars_per_day"]), (25, 500))
+
+    def test_only_country_residential_roads_use_nearby_speeds(self):
+        def speed_of_last_street(spacing):
+            roads, rows = [], []
+            for i in range(12):
+                line = [(0, spacing * i), (500, spacing * i)]
+                name = {"name": "Counted Rd"} if i < 11 else {}
+                roads.append((2 * i, 2 * i + 1, line, {"highway": "residential", **name}))
+                rows.append((line, "COUNTED RD", 45))
+            graph = road_graph(*roads)
+            score_streets(graph, match_state_roads(graph, state_roads(*rows[:11])))
+            self.assertEqual(graph.edges[22, 23, 0]["cars_source"], "typical")
+            return graph.edges[22, 23, 0]["speed_mph"]
+
+        self.assertEqual(speed_of_last_street(spacing=100), 25)
+        self.assertEqual(speed_of_last_street(spacing=800), 45)
+
+    def test_county_limit_is_used_after_state_and_osm_limits(self):
+        line = [(0, 0), (500, 0)]
+        none, some = state_roads((line, "A", float("nan"))), state_roads((line, "A", 45))
+        county = match_state_roads(road_graph((1, 2, line, {})), state_roads((line, "A", 30)))
+        for state, tags, expected in (
+            (none, {}, (30, "county")),
+            (none, {"maxspeed": "20 mph"}, (20, "osm")),
+            (some, {"maxspeed": "20 mph"}, (45, "state")),
+        ):
+            graph = road_graph((1, 2, line, tags))
+            score_streets(graph, match_state_roads(graph, state), county["speed_mph"])
+            edge = graph.edges[1, 2, 0]
+            self.assertEqual((edge["speed_mph"], edge["speed_source"]), expected)
+
     def test_copying_scores_does_not_depend_on_road_order(self):
         reordered = nx.MultiDiGraph(crs=METERS)
         for u, v, key in reversed(list(self.graph.edges(keys=True))):
@@ -218,6 +265,22 @@ class Download(unittest.TestCase):
         )
         self.assertEqual(table["shoulder_ft"].tolist()[:2], [5, 0])
         self.assertTrue(pd.isna(table["shoulder_ft"][2]))
+
+    def test_county_limits_leave_out_walkways_and_missing_values(self):
+        lines = {"paths": [[[-85.9, 38.4], [-85.8, 38.4]]]}
+        features = [
+            {"attributes": {"St_Name": "A", "SpeedLimit": limit}, "geometry": lines}
+            for limit in (25, 3, 0, None)
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            with mock.patch("state_roads.requests.post") as post:
+                post.return_value.json.return_value = {"features": features}
+                table = download_county_limits((-86, 38, -85, 39), Path(folder))
+            where = post.call_args.kwargs["data"]["where"]
+        self.assertEqual(table["speed_mph"].dropna().tolist(), [25])
+        self.assertEqual(len(table), 4, "kept, so streets can match their own row")
+        self.assertIn("'JEFFERSON COUNTY'", where)
+        self.assertNotIn("Nelson", where)
 
     def test_both_states_are_combined(self):
         def answer(url, **_):

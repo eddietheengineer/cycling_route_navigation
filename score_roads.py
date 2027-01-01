@@ -11,10 +11,12 @@ import networkx as nx
 import numpy as np
 import osmnx as ox
 import pandas as pd
+import shapely
 
 from calm_score import (
     CAR_FREE,
     LEVELS,
+    RARELY_RECORDED,
     RIDEABLE_SHOULDER_FT,
     TYPICAL,
     Road,
@@ -25,9 +27,14 @@ from calm_score import (
     osm_speed_mph,
     road_kind,
 )
-from graph_rendering import MapStyle, save_road_map
+from graph_rendering import MapStyle, save_road_map, street_lines
+from nearby_roads import estimate_from_nearby, in_built_up_area
 from road_pruning import iter_streets, street_key
-from state_roads import download_state_roads, match_state_roads
+from state_roads import (
+    download_county_limits,
+    download_state_roads,
+    match_state_roads,
+)
 
 METERS_PER_MILE = 1609.344
 # Colors change evenly between these scores. The middle is gold, because gray would be
@@ -35,6 +42,7 @@ METERS_PER_MILE = 1609.344
 # red-green color blindness. Score 0 is not on the scale: it has its own color.
 COLOR_SCALE = ((1, "#d9541e"), (50, "#c4930f"), (75, "#5fa8b8"), (100, "#2166ac"))
 AVOID_COLOR = "#7d0a22"
+RECORDED = {"state", "osm", "county"}  # any other source is an estimate for this road
 SCORE_FIELDS = (
     "calm_score",
     "calm_level",
@@ -75,13 +83,59 @@ def _first_known(*choices: tuple[float | None, str]) -> tuple[float, str]:
     return next((v, source) for v, source in choices if v is not None and pd.notna(v))
 
 
-def score_streets(graph: nx.MultiDiGraph, state: pd.DataFrame) -> None:
+def _nearby_values(
+    graph: nx.MultiDiGraph, state: pd.DataFrame, county_speeds: pd.Series
+) -> pd.DataFrame:
+    """Estimate speed and traffic for streets that have neither recorded."""
+    streets = [tags for _, _, tags in iter_streets(graph)]
+    kinds = np.array([road_kind(tags) for tags in streets], dtype=object)
+    lines = np.array([shapely.LineString(line) for line in street_lines(graph)])
+    middles = shapely.line_interpolate_point(lines, 0.5, normalized=True)
+    points = shapely.get_coordinates(middles)
+
+    osm_speeds = pd.Series([osm_speed_mph(tags) for tags in streets], dtype=float)
+    speeds = state["speed_mph"].fillna(osm_speeds).fillna(county_speeds).to_numpy()
+    cars = state["cars_per_day"].to_numpy(dtype=float)
+    often_recorded = ~np.isin(kinds, [*CAR_FREE, *RARELY_RECORDED])
+    # Country lanes are often called residential, and are faster than city streets.
+    country_lane = kinds == "residential"
+    is_street = ~np.isin(kinds, [*CAR_FREE, "service"])
+    country_lane[is_street] &= ~in_built_up_area(
+        points[is_street], shapely.length(lines[is_street])
+    )
+    found = {
+        "speed_mph": (speeds, often_recorded | country_lane),
+        "cars_per_day": (cars, often_recorded),
+    }
+    nearby = pd.DataFrame(np.nan, index=range(len(streets)), columns=list(found))
+    for column, (values, wanted) in found.items():
+        nearby.loc[wanted, column] = estimate_from_nearby(
+            points[wanted], kinds[wanted].astype(str), values[wanted]
+        )
+    return nearby
+
+
+def score_streets(
+    graph: nx.MultiDiGraph,
+    state: pd.DataFrame,
+    county_speeds: pd.Series | None = None,
+) -> None:
     """Add calm_score, calm_level and the values behind them to every road.
 
-    ``state`` has one row per street, from ``match_state_roads``.
+    ``state`` and ``county_speeds`` have one row per street, from
+    ``match_state_roads``. ``graph`` must be projected, in meters.
     """
     results = {}
-    for (u, v, tags), known in zip(iter_streets(graph), state.itertuples(), strict=True):
+    if county_speeds is None:
+        county_speeds = pd.Series(np.nan, index=state.index)
+    nearby = _nearby_values(graph, state, county_speeds)
+    for (u, v, tags), known, county_speed, near in zip(
+        iter_streets(graph),
+        state.itertuples(),
+        county_speeds,
+        nearby.itertuples(),
+        strict=True,
+    ):
         kind = road_kind(tags)
         if kind in CAR_FREE:
             score = calm_score(Road(kind, 0, 0))
@@ -91,16 +145,20 @@ def score_streets(graph: nx.MultiDiGraph, state: pd.DataFrame) -> None:
             speed, speed_source = _first_known(
                 (known.speed_mph, "state"),
                 (osm_speed_mph(tags), "osm"),
+                (county_speed, "county"),
                 (known.legal_speed_mph, "legal"),
+                (near.speed_mph, "nearby"),
                 (typical_speed, "typical"),
             )
             cars, cars_source = _first_known(
-                (known.cars_per_day, "state"), (typical_cars, "typical")
+                (known.cars_per_day, "state"),
+                (near.cars_per_day, "nearby"),
+                (typical_cars, "typical"),
             )
             lanes = known.lanes if pd.notna(known.lanes) else osm_lanes(tags)
             own_space = has_bike_lane(tags) or known.shoulder_ft >= RIDEABLE_SHOULDER_FT
-            counted = cars_source != "typical"
-            score = calm_score(Road(kind, speed, cars, lanes, own_space, counted))
+            cars_known = cars_source != "typical" or kind in RARELY_RECORDED
+            score = calm_score(Road(kind, speed, cars, lanes, own_space, cars_known))
             values = {
                 "calm_score": score,
                 "calm_level": calm_level(score),
@@ -130,15 +188,14 @@ def print_summary(graph: nx.MultiDiGraph) -> None:
         miles[tags["calm_level"]] += length
         if "cars_source" in tags and road_kind(tags) != "service":
             miles["streets"] += length
-            miles["speed known"] += length * (tags["speed_source"] != "typical")
-            miles["cars known"] += length * (tags["cars_source"] != "typical")
+            miles["speed known"] += length * (tags["speed_source"] in RECORDED)
+            miles["cars known"] += length * (tags["cars_source"] in RECORDED)
     print("Miles: " + ", ".join(f"{level} {miles[level]:,.0f}" for level in LEVELS))
     if miles["streets"]:
         print(
             f"Speed limit known for {miles['speed known'] / miles['streets']:.0%} of street "
             f"miles, traffic count for {miles['cars known'] / miles['streets']:.0%}. "
-            "The rest use typical values for the kind of road. (Driveways and parking "
-            "aisles are not counted here.)"
+            "The rest are estimated. (Driveways and parking aisles are not counted here.)"
         )
 
 
@@ -161,8 +218,12 @@ def main() -> None:
     if state.empty:
         print("No official road data here (only Kentucky and Indiana are covered).")
     projected = ox.project_graph(graph)
-    matched = match_state_roads(projected, state)
-    score_streets(projected, matched)
+    county = download_county_limits(tuple(bounds))
+    score_streets(
+        projected,
+        match_state_roads(projected, state),
+        match_state_roads(projected, county)["speed_mph"],
+    )
     copy_scores(projected, graph)
     print_summary(graph)
 
