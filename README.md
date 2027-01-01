@@ -140,10 +140,9 @@ Turns the scored roads into one web page with a zoomable map. Click a road for i
 
 ```bash
 python make_web_map.py                              # uses output/roads_scored.graphml
-python make_web_map.py --gray-unknown-speed         # only colors roads with a recorded speed limit
 ```
 
-With `--gray-unknown-speed`, roads are gray and have no score unless their speed limit is recorded. Their traffic may still be assumed: click a road to see. This goes in a separate page, `roads_calm_known.html`.
+Roads without a recorded speed limit are gray and show no score. Traffic may still be assumed on the others: click a road to see.
 
 Open the `.html` file in a browser. It needs an internet connection for the map library and the [OpenFreeMap](https://openfreemap.org/) background.
 

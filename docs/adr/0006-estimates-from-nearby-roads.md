@@ -51,6 +51,6 @@ Fixed values rarely missed an "avoid" road because they made most roads look bus
 - **About 1 in 13 "avoid" roads with no recorded values could look okay or calm.** For
   tertiary and smaller roads it is nearly half, though few of those are "avoid". With a recorded speed
   limit and only the traffic estimated, it is about 1 in 55, or 1 in 8 for the smaller
-  roads. `make_web_map.py --gray-unknown-speed` shows only roads with a recorded limit.
+  roads. The web map colors only roads with a recorded limit.
 - The test was done before Kentucky's 911 speed limits were added.
 - The test uses roads that have recorded values. Roads without them may differ.

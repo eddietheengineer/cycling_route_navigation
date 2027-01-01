@@ -45,12 +45,6 @@ def parse_args() -> argparse.Namespace:
         default=Path("output/roads_scored.graphml"),
         help="Road graph (.graphml) written by score_roads.py.",
     )
-    parser.add_argument(
-        "--gray-unknown-speed",
-        action="store_true",
-        help="Draw roads in gray, without a score, if their speed limit is not "
-        "recorded. Writes a separate page.",
-    )
     return parser.parse_args()
 
 
@@ -68,11 +62,12 @@ def speed_is_unknown(tags: dict) -> bool:
     return "speed_mph" in tags and tags["speed_source"] not in RECORDED
 
 
-def web_map_data(graph: nx.MultiDiGraph, gray_unknown_speed: bool = False) -> dict:
+def web_map_data(graph: nx.MultiDiGraph) -> dict:
     """Return the streets of an unprojected scored graph in a compact form.
 
     Each road is [line, name, kind, group, score, level, speed, speed source, cars,
-    cars source, own space]. A line is x, y, then the steps to each next point.
+    cars source, own space]. A line is x, y, then the steps to each next point. The
+    level is "unknown" if the speed limit is not recorded; the page draws those gray.
     """
     shapes = [shapely.LineString(points) for points in street_lines(graph)]
     lines = shapely.simplify(np.array(shapes, dtype=object), SIMPLIFY_DEG)
@@ -88,7 +83,7 @@ def web_map_data(graph: nx.MultiDiGraph, gray_unknown_speed: bool = False) -> di
             kind,
             road_group(kind),
             int(tags["calm_score"]),
-            "unknown" if gray_unknown_speed and speed_is_unknown(tags) else tags["calm_level"],
+            "unknown" if speed_is_unknown(tags) else tags["calm_level"],
         ]
         if "speed_mph" in tags:
             road += [
@@ -131,11 +126,10 @@ def main() -> None:
     graph = ox.load_graphml(input_path)
     if not all("calm_score" in tags for _, _, tags in graph.edges(data=True)):
         raise SystemExit(f"{input_path.name} has no scores. Run score_roads.py first.")
-    data = web_map_data(graph, args.gray_unknown_speed)
+    data = web_map_data(graph)
 
-    ending = "_calm_known.html" if args.gray_unknown_speed else "_calm.html"
     output_path = input_path.with_name(
-        input_path.stem.removesuffix("_scored") + ending
+        f"{input_path.stem.removesuffix('_scored')}_calm.html"
     )
     output_path.write_text(web_page(data), encoding="utf-8")
     size_mb = output_path.stat().st_size / 1e6
