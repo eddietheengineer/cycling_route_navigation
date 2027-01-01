@@ -37,9 +37,9 @@ them from the others, and compare.
 
 | All but residential, both values hidden | Fixed values | Nearby roads |
 |---|---|---|
-| Same level as with real values | 34% of miles | 76% |
-| Average score error | 17.6 | 10.1 |
-| "Avoid" roads shown as okay or calm | 1% | **9%** |
+| Same level as with real values | 34% of miles | 77% |
+| Average score error | 19.6 | 10.1 |
+| "Avoid" roads shown as okay or calm | 1% | **8%** |
 
 Across all kinds, the average speed error falls from 10.2 to 2.9 mph. Using 15 or 40
 roads instead of 5 was worse.
@@ -48,8 +48,9 @@ Fixed values rarely missed an "avoid" road because they made most roads look bus
 
 ## Limits
 
-- **About 1 in 11 "avoid" roads with no recorded values could look okay or calm.** For
-  tertiary and smaller roads it is about 1 in 3. Use `make_web_map.py --gray-assumed`
-  to see only roads with real data.
+- **About 1 in 13 "avoid" roads with no recorded values could look okay or calm.** For
+  tertiary and smaller roads it is nearly half, though few of those are "avoid". With a recorded speed
+  limit and only the traffic estimated, it is about 1 in 55, or 1 in 8 for the smaller
+  roads. `make_web_map.py --gray-unknown-speed` shows only roads with a recorded limit.
 - The test was done before Kentucky's 911 speed limits were added.
 - The test uses roads that have recorded values. Roads without them may differ.

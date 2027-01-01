@@ -33,12 +33,14 @@ _BUSYNESS = {kind: rank for rank, kind in enumerate(TYPICAL)}
 
 # (value, points lost). Points change evenly between these and stay flat outside.
 SPEED_POINTS = ((25, 0), (30, 10), (35, 20), (40, 35), (45, 50))
+# Speed matters less when few cars pass: (cars per day, share of SPEED_POINTS lost).
+SPEED_SHARE = ((100, 0.4), (1000, 1.0))
 CARS_POINTS = ((500, 0), (1000, 5), (2500, 15), (4000, 30), (10000, 55))
 MANY_LANES, MANY_LANES_POINTS = 4, 15
 FAST_MPH = 45
 # Extra points lost to traffic on fast roads without space for bikes. If the traffic is
 # not known well enough, the score is 0.
-FAST_CARS_POINTS = ((500, 0), (1000, 50))
+FAST_CARS_POINTS = ((1000, 0), (2000, 50))
 RIDEABLE_SHOULDER_FT = 4
 
 LEVELS = ("calm", "okay", "busy", "avoid")
@@ -62,6 +64,7 @@ def calm_score(road: Road) -> int:
     if road.kind in CAR_FREE:
         return 100
     lost = _points(road.speed_mph, SPEED_POINTS)
+    lost *= _points(road.cars_per_day, SPEED_SHARE)
     if road.speed_mph >= FAST_MPH and not road.own_space:
         if not road.cars_known:
             return 0
