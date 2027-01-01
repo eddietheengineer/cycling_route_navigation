@@ -1,11 +1,14 @@
-"""Speed limits, traffic counts, lanes and shoulders from Kentucky's road data.
+"""Speed limits, traffic counts, lanes and shoulders from official road data.
 
-Source: Kentucky Transportation Cabinet (KYTC), "All Road Assets" layer.
-See docs/adr/0004-where-road-data-comes-from.md.
+Sources: Kentucky Transportation Cabinet (KYTC), "All Road Assets" layer, and for
+Indiana the US Department of Transportation's Highway Performance Monitoring System
+(HPMS), which Indiana reports to. See docs/adr/0004-where-road-data-comes-from.md.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
@@ -22,26 +25,101 @@ from calm_score import CAR_FREE, road_kind
 from graph_rendering import street_lines
 from road_pruning import iter_streets
 
-URL = (
-    "https://kygisserver.ky.gov/arcgis/rest/services/WGS84WM_Services/"
-    "Ky_AllRoad_Assets_Flattened_WGS84WM/MapServer/0/query"
+# legal_speed_mph is the limit set by law where no limit is posted.
+VALUES = ["speed_mph", "legal_speed_mph", "cars_per_day", "lanes", "shoulder_ft"]
+
+
+@dataclass(frozen=True)
+class Source:
+    state: str
+    url: str
+    id_field: str
+    fields: dict[str, str]  # source field -> our name
+    where: str
+    clean: Callable[[pd.DataFrame], None]  # fixes what is special to this source
+
+
+def _clean_kentucky(table: pd.DataFrame) -> None:
+    table["legal_speed_mph"] = np.nan
+    # Use the narrower side. Divided roads have a separate row for each side.
+    table["shoulder_ft"] = table[["shoulder_right_ft", "shoulder_left_ft"]].min(axis=1)
+
+
+NOT_POSTED = 999
+RURAL = 99999
+INDIANA_RURAL_LIMIT_MPH = 55
+PAVED_SHOULDERS = (2, 3)
+
+
+def _clean_indiana(table: pd.DataFrame) -> None:
+    """Give counted, unposted country roads the legal limit. Keep only paved shoulders.
+
+    Without a traffic count the limit stays unknown: most of those are small county
+    roads where few people drive that fast, and the score could not tell them apart.
+    """
+    not_posted = table["speed_mph"] == NOT_POSTED
+    use_legal_limit = (
+        not_posted & (table["area"] == RURAL) & (table["cars_per_day"] > 0)
+    )
+    table.loc[not_posted, "speed_mph"] = np.nan
+    table["legal_speed_mph"] = np.where(
+        use_legal_limit, INDIANA_RURAL_LIMIT_MPH, np.nan
+    )
+    unpaved = table["shoulder_type"].notna() & ~table["shoulder_type"].isin(
+        PAVED_SHOULDERS
+    )
+    table["shoulder_ft"] = table["shoulder_ft"].mask(unpaved, 0.0)
+
+
+KENTUCKY = Source(
+    state="Kentucky",
+    url=(
+        "https://kygisserver.ky.gov/arcgis/rest/services/WGS84WM_Services/"
+        "Ky_AllRoad_Assets_Flattened_WGS84WM/MapServer/0/query"
+    ),
+    id_field="OBJECTID",
+    fields={
+        "Road_Name": "name",
+        "Speed_Limit_Posted_MPH": "speed_mph",
+        "Traffic_Last_Count": "cars_per_day",
+        "Lanes_Total_Number_Driving": "lanes",
+        "Shoulder_Surface_Width_C_R_Ft": "shoulder_right_ft",
+        "Shoulder_Surface_Width_NC_R_Ft": "shoulder_left_ft",
+    },
+    # Bikes are not allowed on these, so they can only be matched by mistake.
+    where=(
+        "(Speed_Limit_Posted_MPH > 0 OR Traffic_Last_Count > 0)"
+        " AND Functional_Class NOT LIKE '%Interstate%'"
+        " AND Functional_Class NOT LIKE '%Freeway%'"
+    ),
+    clean=_clean_kentucky,
 )
-# State field -> our name
-FIELDS = {
-    "Road_Name": "name",
-    "Speed_Limit_Posted_MPH": "speed_mph",
-    "Traffic_Last_Count": "cars_per_day",
-    "Lanes_Total_Number_Driving": "lanes",
-    "Shoulder_Surface_Width_C_R_Ft": "shoulder_right_ft",
-    "Shoulder_Surface_Width_NC_R_Ft": "shoulder_left_ft",
-}
-VALUES = ["speed_mph", "cars_per_day", "lanes", "shoulder_ft"]
-# Bikes are not allowed on these, so they can only be matched by mistake.
-WHERE = (
-    "(Speed_Limit_Posted_MPH > 0 OR Traffic_Last_Count > 0)"
-    " AND Functional_Class NOT LIKE '%Interstate%'"
-    " AND Functional_Class NOT LIKE '%Freeway%'"
+INDIANA = Source(
+    state="Indiana",
+    url=(
+        "https://geo.dot.gov/server/rest/services/Hosted/"
+        "HPMS_FULL_IN_2024/FeatureServer/0/query"
+    ),
+    id_field="objectid",
+    fields={
+        "routename": "name",
+        "speed_limit": "speed_mph",
+        "aadt": "cars_per_day",
+        "through_lanes": "lanes",
+        "shoulder_width_r": "shoulder_ft",
+        "shoulder_type": "shoulder_type",
+        "urban_id": "area",
+    },
+    # Leaves out interstates, other freeways, ramps, and the far side of divided
+    # roads, which has no values. Roads without values stay in: many have no name, so
+    # a street has to find its own row and not a busier one beside it.
+    where=(
+        "(f_system IS NULL OR f_system > 2)"
+        " AND (facility_type IS NULL OR facility_type < 4)"
+    ),
+    clean=_clean_indiana,
 )
+SOURCES = (KENTUCKY, INDIANA)
 
 # The state has no useful data on these, but they often run beside a road it covers.
 NEVER_MATCHED = CAR_FREE | {"service"}
@@ -56,58 +134,67 @@ MIN_MATCHED_SHARE = 0.6
 def download_state_roads(
     bounds: tuple[float, float, float, float], cache_dir: Path = Path("cache")
 ) -> gpd.GeoDataFrame:
-    """Get state road segments inside (west, south, east, north) degrees."""
+    """Get official road segments inside (west, south, east, north) degrees."""
+    tables = [_download_source(source, bounds, cache_dir) for source in SOURCES]
+    found = [table for table in tables if not table.empty]
+    return pd.concat(found, ignore_index=True) if found else tables[0]
+
+
+def _download_source(
+    source: Source, bounds: tuple[float, float, float, float], cache_dir: Path
+) -> gpd.GeoDataFrame:
     params = {
         "f": "json",
-        "where": WHERE,
+        "where": source.where,
         "geometry": ",".join(f"{value:.5f}" for value in bounds),
         "geometryType": "esriGeometryEnvelope",
         "inSR": 4326,
         "outSR": 4326,
-        "outFields": ",".join(FIELDS),
-        "orderByFields": "OBJECTID",
+        "outFields": ",".join(source.fields),
+        "orderByFields": source.id_field,
         "geometryPrecision": 6,
     }
-    key = hashlib.sha1(json.dumps([URL, params]).encode()).hexdigest()
+    key = hashlib.sha1(json.dumps([source.url, params]).encode()).hexdigest()
     cache_path = cache_dir / f"state_roads_{key}.json"
     if cache_path.exists():
         features = json.loads(cache_path.read_text())
     else:
-        features = _download_pages(params)
+        features = _download_pages(source, params)
         cache_dir.mkdir(parents=True, exist_ok=True)
         unfinished = cache_path.with_suffix(".part")
         unfinished.write_text(json.dumps(features))
         unfinished.replace(cache_path)
-    return _to_table(features)
+    return _to_table(source, features)
 
 
-def _download_pages(params: dict) -> list[dict]:
+def _download_pages(source: Source, params: dict) -> list[dict]:
     features: list[dict] = []
     while True:
         response = requests.post(
-            URL, data={**params, "resultOffset": len(features)}, timeout=60
+            source.url, data={**params, "resultOffset": len(features)}, timeout=60
         )
         response.raise_for_status()
         page = response.json()
-        if "error" in page:  # this server reports errors with status 200
-            raise RuntimeError(f"State road data request failed: {page['error']}")
+        if "error" in page:  # these servers report errors with status 200
+            raise RuntimeError(
+                f"{source.state} road data request failed: {page['error']}"
+            )
         features += page["features"]
         if not page.get("exceededTransferLimit") or not page["features"]:
             return features
 
 
-def _to_table(features: list[dict]) -> gpd.GeoDataFrame:
-    features = [f for f in features if f.get("geometry", {}).get("paths")]
+def _to_table(source: Source, features: list[dict]) -> gpd.GeoDataFrame:
+    features = [f for f in features if (f.get("geometry") or {}).get("paths")]
     table = pd.DataFrame(
-        [f["attributes"] for f in features], columns=list(FIELDS)
-    ).rename(columns=FIELDS)
+        [f["attributes"] for f in features], columns=list(source.fields)
+    ).rename(columns=source.fields)
     numbers = [column for column in table if column != "name"]
     table[numbers] = table[numbers].apply(pd.to_numeric).astype(float)
-    # The state uses 0 for "not recorded" here. A 0 ft shoulder is a real value.
+    source.clean(table)
+    # 0 means "not recorded" here. A 0 ft shoulder is a real value.
     for column in ("speed_mph", "cars_per_day", "lanes"):
         table[column] = table[column].where(table[column] > 0)
-    # Use the narrower side. Divided roads have a separate row for each side.
-    table["shoulder_ft"] = table[["shoulder_right_ft", "shoulder_left_ft"]].min(axis=1)
     return gpd.GeoDataFrame(
         table[["name", *VALUES]],
         geometry=[shapely.MultiLineString(f["geometry"]["paths"]) for f in features],

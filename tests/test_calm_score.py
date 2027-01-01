@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from itertools import product
 from pathlib import Path
 import sys
 import unittest
@@ -19,8 +20,8 @@ from calm_score import (
 )
 
 
-def level(kind, speed, cars, lanes=2, own_space=False):
-    return calm_level(calm_score(Road(kind, speed, cars, lanes, own_space)))
+def level(kind, speed, cars, lanes=2, own_space=False, counted=False):
+    return calm_level(calm_score(Road(kind, speed, cars, lanes, own_space, counted)))
 
 
 class CalmScore(unittest.TestCase):
@@ -31,7 +32,22 @@ class CalmScore(unittest.TestCase):
         self.assertEqual(level("tertiary", 35, 5000), "busy")
         self.assertEqual(level("secondary", 35, 12000, lanes=4), "busy")
 
-    def test_fast_road_without_space_for_bikes_is_avoided_even_if_quiet(self):
+    def test_fast_road_without_space_for_bikes_depends_on_counted_cars(self):
+        self.assertEqual(level("tertiary", 55, 500, counted=True), "okay")
+        self.assertEqual(level("tertiary", 55, 750, counted=True), "busy")
+        self.assertEqual(level("tertiary", 55, 1000, counted=True), "avoid")
+        self.assertEqual(level("tertiary", 55, 20000, counted=True), "avoid")
+
+    def test_a_few_more_cars_never_change_the_score_much(self):
+        for mph in (25, 35, 40, 55):
+            scores = [
+                calm_score(Road("tertiary", mph, cars, 2, False, True))
+                for cars in range(0, 20000, 10)
+            ]
+            steps = [a - b for a, b in zip(scores, scores[1:])]
+            self.assertLessEqual(max(steps), 2)
+
+    def test_fast_road_is_avoided_if_its_traffic_is_only_assumed(self):
         self.assertEqual(level("tertiary", 45, 300), "avoid")
         self.assertEqual(level("unclassified", 55, 300), "avoid")
 
@@ -44,12 +60,14 @@ class CalmScore(unittest.TestCase):
 
     def test_worse_conditions_never_raise_the_score(self):
         speeds = range(15, 70, 5)
-        counts = [0, 500, 1000, 1001, 2500, 4000, 9000, 10001, 40000]
-        for own_space in (False, True):
+        counts = [0, 500, 501, 1000, 1001, 2500, 4000, 9000, 10001, 40000]
+        for own_space, counted in product((False, True), repeat=2):
             for lanes in (2, 4):
                 grid = [
                     [
-                        calm_score(Road("tertiary", mph, cars, lanes, own_space))
+                        calm_score(
+                            Road("tertiary", mph, cars, lanes, own_space, counted)
+                        )
                         for mph in speeds
                     ]
                     for cars in counts

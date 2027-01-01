@@ -5,9 +5,10 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+import geopandas as gpd
 import networkx as nx
 import osmnx as ox
-from shapely.geometry import LineString, box
+from shapely.geometry import LineString, Point, box
 from shapely.geometry.base import BaseGeometry
 from shapely.prepared import prep
 
@@ -16,6 +17,7 @@ from road_pruning import mark_beyond_boundary
 
 
 DEFAULT_PLACE = "Jefferson County, Kentucky, USA"
+METERS_PER_MILE = 1609.344
 BIKE_LANE_TAGS = ["cycleway", "cycleway:both", "cycleway:left", "cycleway:right"]
 
 
@@ -61,13 +63,33 @@ def parse_args() -> argparse.Namespace:
         default=0.4,
         help="Road line width.",
     )
-    parser.add_argument(
+    area = parser.add_mutually_exclusive_group()
+    area.add_argument(
         "--expand-miles",
         type=float,
         default=0.0,
         help="Expand the area by this many miles in each direction from the place boundary.",
     )
-    return parser.parse_args()
+    area.add_argument(
+        "--radius-miles",
+        type=float,
+        help="Use a circle this many miles around the center of the place, not its boundary.",
+    )
+    parser.add_argument(
+        "--overpass-url",
+        default=ox.settings.overpass_url,
+        help="OpenStreetMap download server. Try another one if the default refuses.",
+    )
+    args = parser.parse_args()
+    if args.radius_miles is not None and args.radius_miles <= 0:
+        parser.error("--radius-miles must be more than 0")
+    return args
+
+
+def circle_around(lat: float, lon: float, miles: float) -> BaseGeometry:
+    center = gpd.GeoSeries([Point(lon, lat)], crs="epsg:4326")
+    flat = center.to_crs(center.estimate_utm_crs())
+    return flat.buffer(miles * METERS_PER_MILE, quad_segs=32).to_crs("epsg:4326").iloc[0]
 
 
 def download_roads(area: BaseGeometry, network_type: str) -> nx.MultiDiGraph:
@@ -107,12 +129,18 @@ def main() -> None:
     graph_path = output_path.with_suffix(".graphml")
 
     ox.settings.use_cache = True
+    ox.settings.overpass_url = args.overpass_url
     ox.settings.log_console = True
     ox.settings.useful_tags_way = [*ox.settings.useful_tags_way, *BIKE_LANE_TAGS]
 
     figsize = args.figsize
-    gdf = ox.geocode_to_gdf(args.place)
-    area = gdf.union_all()
+    if args.radius_miles is not None:
+        lat, lon = ox.geocode(args.place)
+        area = circle_around(lat, lon, args.radius_miles)
+        print(f"Using {args.radius_miles:g} miles around {lat:.4f}, {lon:.4f}")
+    else:
+        gdf = ox.geocode_to_gdf(args.place)
+        area = gdf.union_all()
     if args.expand_miles > 0:
         # Get bounds of the place and expand by the specified distance
         bounds = gdf.total_bounds  # [minx, miny, maxx, maxy]

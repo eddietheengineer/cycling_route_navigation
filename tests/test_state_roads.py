@@ -16,7 +16,13 @@ from shapely.geometry import LineString, MultiLineString
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from score_roads import copy_scores, score_streets
-from state_roads import download_state_roads, match_state_roads, normalize_name
+from state_roads import (
+    INDIANA,
+    KENTUCKY,
+    download_state_roads,
+    match_state_roads,
+    normalize_name,
+)
 
 METERS = "epsg:32616"
 
@@ -40,6 +46,7 @@ def state_roads(*roads):
         {
             "name": [name for _, name, _ in roads],
             "speed_mph": [float(speed) for _, _, speed in roads],
+            "legal_speed_mph": float("nan"),
             "cars_per_day": [100.0 * speed for _, _, speed in roads],
             "lanes": 2.0,
             "shoulder_ft": 0.0,
@@ -117,6 +124,15 @@ class Scoring(unittest.TestCase):
         self.assertEqual(self.graph.edges[1, 2, 0]["cars_per_day"], 5500)
         self.assertEqual(self.graph.edges[2, 3, 0]["cars_source"], "typical")
 
+    def test_mapped_limit_beats_the_legal_limit_where_none_is_posted(self):
+        state = state_roads(([(0, 0), (500, 0)], "FAST RD", 3))
+        state = state.assign(speed_mph=float("nan"), legal_speed_mph=55.0)
+        for tags, expected in (({}, (55, "legal")), ({"maxspeed": "30 mph"}, (30, "osm"))):
+            graph = road_graph((1, 2, [(0, 0), (500, 0)], {"name": "Fast Road", **tags}))
+            score_streets(graph, match_state_roads(graph, state))
+            edge = graph.edges[1, 2, 0]
+            self.assertEqual((edge["speed_mph"], edge["speed_source"]), expected)
+
     def test_copying_scores_does_not_depend_on_road_order(self):
         reordered = nx.MultiDiGraph(crs=METERS)
         for u, v, key in reversed(list(self.graph.edges(keys=True))):
@@ -148,7 +164,10 @@ class Download(unittest.TestCase):
             {"features": [self.segment(Shoulder_Surface_Width_NC_R_Ft=None)]},
         ]
         with tempfile.TemporaryDirectory() as folder:
-            with mock.patch("state_roads.requests.post") as post:
+            with (
+                mock.patch("state_roads.SOURCES", (KENTUCKY,)),
+                mock.patch("state_roads.requests.post") as post,
+            ):
                 post.return_value.json.side_effect = pages
                 table = download_state_roads((-86, 38, -85, 39), Path(folder))
                 again = download_state_roads((-86, 38, -85, 39), Path(folder))
@@ -157,6 +176,59 @@ class Download(unittest.TestCase):
         self.assertEqual((len(table), len(again)), (3, 3))
         self.assertTrue(table["cars_per_day"].isna().all(), "0 means not counted")
         self.assertEqual(table["shoulder_ft"].tolist(), [2, 2, 6])
+
+    def indiana(self, **values):
+        attributes = {
+            "routename": None,
+            "speed_limit": 999,
+            "aadt": 300,
+            "through_lanes": 2,
+            "shoulder_width_r": 5,
+            "shoulder_type": 2,
+            "urban_id": 99999,
+        }
+        road = {"attributes": {**attributes, **values}}
+        return {**road, "geometry": {"paths": [[[-85.9, 38.4], [-85.8, 38.4]]]}}
+
+    def indiana_table(self, *features):
+        with tempfile.TemporaryDirectory() as folder:
+            with (
+                mock.patch("state_roads.SOURCES", (INDIANA,)),
+                mock.patch("state_roads.requests.post") as post,
+            ):
+                post.return_value.json.return_value = {"features": list(features)}
+                return download_state_roads((-86, 38, -85, 39), Path(folder))
+
+    def test_indiana_legal_limit_is_used_only_on_counted_country_roads(self):
+        table = self.indiana_table(
+            self.indiana(),
+            self.indiana(speed_limit=40),
+            self.indiana(aadt=None),
+            self.indiana(urban_id=51755),
+        )
+        self.assertEqual(table["legal_speed_mph"][0], 55)
+        self.assertTrue(table["legal_speed_mph"][1:].isna().all())
+        self.assertEqual(table["speed_mph"].dropna().tolist(), [40])
+
+    def test_indiana_shoulder_counts_only_if_paved(self):
+        table = self.indiana_table(
+            self.indiana(),
+            self.indiana(shoulder_type=4),
+            self.indiana(shoulder_type=None, shoulder_width_r=None),
+        )
+        self.assertEqual(table["shoulder_ft"].tolist()[:2], [5, 0])
+        self.assertTrue(pd.isna(table["shoulder_ft"][2]))
+
+    def test_both_states_are_combined(self):
+        def answer(url, **_):
+            road = self.indiana() if url == INDIANA.url else self.segment()
+            return mock.Mock(json=lambda: {"features": [road]})
+
+        with tempfile.TemporaryDirectory() as folder:
+            with mock.patch("state_roads.requests.post", side_effect=answer):
+                table = download_state_roads((-86, 38, -85, 39), Path(folder))
+        self.assertEqual(table["cars_per_day"].dropna().tolist(), [300])
+        self.assertEqual(table["speed_mph"].dropna().tolist(), [35])
 
     def test_server_error_is_reported_and_not_saved(self):
         with tempfile.TemporaryDirectory() as folder:

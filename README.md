@@ -87,6 +87,8 @@ python generate_map.py --place "Brooklyn, New York, USA" --output output/brookly
 - `--dpi`: Raster DPI for PNG output (default: 600)
 - `--line-width`: Road line width in pixels (default: 0.4)
 - `--expand-miles`: Expand the area by this many miles in each direction (default: 0.0)
+- `--radius-miles`: Use a circle this many miles around the center of the place, instead of its boundary
+- `--overpass-url`: OpenStreetMap download server, in case the default one is overloaded. Finished pieces of a download are cached, so running the same command again continues it
 
 **Examples with Options:**
 
@@ -99,6 +101,9 @@ python generate_map.py --place "Portland, Oregon, USA" --dpi 1200
 
 # Generate a larger area map
 python generate_map.py --place "Denver, Colorado, USA" --expand-miles 10
+
+# Everything within 40 miles of Louisville
+python generate_map.py --place "Louisville, Kentucky, USA" --radius-miles 40 --output output/louisville_40mi.png
 
 # Generate an SVG vector map
 python generate_map.py --place "Austin, Texas, USA" --output output/austin_map.svg
@@ -117,7 +122,7 @@ python prune_dead_end_roads.py output/austin_map.graphml
 
 ### score_roads.py
 
-Scores how calm each road is for cycling, from 0 (avoid) to 100, using Kentucky state data for speed limits, traffic counts, lanes and shoulders. Outside Kentucky it uses only OpenStreetMap and typical values. [ADR 5](docs/adr/0005-calm-score.md) explains the score.
+Scores how calm each road is for cycling, from 0 (avoid) to 100, using official road data for Kentucky and Indiana: speed limits, traffic counts, lanes and shoulders. Elsewhere it uses only OpenStreetMap and typical values. [ADR 4](docs/adr/0004-where-road-data-comes-from.md) explains the sources. [ADR 5](docs/adr/0005-calm-score.md) explains the score.
 
 **Usage:**
 
@@ -126,6 +131,18 @@ python score_roads.py                               # uses output/roads_no_dead_
 ```
 
 Road graphs made before this script was added have no bike lane data. Run `generate_map.py` and `prune_dead_end_roads.py` again to include it.
+
+### make_web_map.py
+
+Turns the scored roads into one web page with a zoomable map. Click a road for its name, speed limit, traffic count and score. Neighborhood streets, then driveways and parking aisles (gray), appear as you zoom in.
+
+**Usage:**
+
+```bash
+python make_web_map.py                              # uses output/roads_scored.graphml
+```
+
+Open the `.html` file in a browser. It needs an internet connection for the map library and the [OpenFreeMap](https://openfreemap.org/) background.
 
 ## Output
 
@@ -138,6 +155,7 @@ Files are saved next to the generated map, in `output/` by default:
 - `roads_removed.png` - Kept roads in black, removed roads in red
 - `roads_calm.png` - Roads colored by how calm they are
 - `roads_scored.graphml` - Road graph with scores and the values behind them
+- `roads_calm.html` - Zoomable map of the scores
 
 ## Tests
 
