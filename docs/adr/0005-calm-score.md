@@ -24,7 +24,18 @@ Each road starts at 100 and loses points. Car-free paths stay at 100.
 
 - Four or more lanes: lose 15 more.
 - Bike lane in each direction, or a paved shoulder of at least 4 ft: lose half as much.
-- **45 mph or more without either of those: the score is 0**, however quiet the road.
+- **45 mph or more without either of those: the score is 0, unless a real traffic
+  count shows very few cars.**
+
+| Cars per day, counted, at 45 mph or more | Result |
+|---|---|
+| up to 500 | no extra loss, so at most 50, the lowest "okay" |
+| up to 1,000 | lose 20 more, so at most 30, "busy" |
+| above 1,000, or no count | 0, "avoid" |
+
+The exception exists because most Kentucky country roads have a 55 mph limit. Scoring
+them all 0 hid the difference between a lane with 200 cars a day and a highway. An
+assumed traffic value never counts, because it could make a dangerous road look fine.
 
 | Level | Score |
 |---|---|
@@ -42,6 +53,8 @@ each other, and a route may need a short stretch of one.
   the map with roads you know.
 - Most local streets have no traffic count and are assumed quiet, so a busy
   cut-through street can look calm.
+- A quiet fast road can still have fast passes, poor sight lines and no shoulder.
+  "Okay" means few cars, not safe.
 - Surface, hills and intersections are not considered.
 
 The values are in `calm_score.py`, with tests in `tests/test_calm_score.py`. Change

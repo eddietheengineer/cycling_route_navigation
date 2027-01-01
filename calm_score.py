@@ -31,6 +31,9 @@ SPEED_LIMITS, SPEED_POINTS = (25, 30, 35, 40), (0, 10, 20, 35, 50)
 CARS_LIMITS, CARS_POINTS = (1000, 2500, 4000, 10000), (0, 10, 20, 40, 55)
 MANY_LANES, MANY_LANES_POINTS = 4, 15
 FAST_MPH = 45
+# Extra points lost on fast roads without space for bikes. Above the last limit, or
+# without a real traffic count, the score is 0.
+FAST_CARS_LIMITS, FAST_CARS_POINTS = (500, 1000), (0, 20)
 RIDEABLE_SHOULDER_FT = 4
 
 LEVELS = ("calm", "okay", "busy", "avoid")
@@ -43,14 +46,17 @@ class Road:
     cars_per_day: float
     lanes: float | None = None
     own_space: bool = False  # bike lane, or a shoulder wide enough to ride on
+    cars_counted: bool = False  # False if cars_per_day is a typical value
 
 
 def calm_score(road: Road) -> int:
     if road.kind in CAR_FREE:
         return 100
-    if road.speed_mph >= FAST_MPH and not road.own_space:
-        return 0
     lost = SPEED_POINTS[bisect_left(SPEED_LIMITS, road.speed_mph)]
+    if road.speed_mph >= FAST_MPH and not road.own_space:
+        if not road.cars_counted or road.cars_per_day > FAST_CARS_LIMITS[-1]:
+            return 0
+        lost += FAST_CARS_POINTS[bisect_left(FAST_CARS_LIMITS, road.cars_per_day)]
     lost += CARS_POINTS[bisect_left(CARS_LIMITS, road.cars_per_day)]
     if road.lanes is not None and road.lanes >= MANY_LANES:
         lost += MANY_LANES_POINTS

@@ -88,7 +88,8 @@ def score_streets(graph: nx.MultiDiGraph, state: pd.DataFrame) -> None:
             )
             lanes = known.lanes if pd.notna(known.lanes) else osm_lanes(tags)
             own_space = has_bike_lane(tags) or known.shoulder_ft >= RIDEABLE_SHOULDER_FT
-            score = calm_score(Road(kind, speed, cars, lanes, own_space))
+            counted = cars_source != "typical"
+            score = calm_score(Road(kind, speed, cars, lanes, own_space, counted))
             values = {
                 "calm_score": score,
                 "calm_level": calm_level(score),
